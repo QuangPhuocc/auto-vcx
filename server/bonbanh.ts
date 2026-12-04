@@ -584,7 +584,9 @@ export function parseVehicleInput(text: string) {
 
   const isCommercial = 
     plain.includes('kinh doanh') || plain.includes('kd') || plain.includes('grab') || 
-    plain.includes('be') || plain.includes('taxi') || plain.includes('dich vu');
+    // "Be" (hãng gọi xe) phải là một từ riêng, có phân biệt dấu: không khớp "Bestune", "Mercedes-Benz", "bé"
+    /(?<![\p{L}\p{N}])be(?![\p{L}\p{N}])/u.test(norm.normalize('NFC')) ||
+    plain.includes('taxi') || plain.includes('dich vu');
 
   if (isNonCommercial) {
     carType = 'personal_under_9';
