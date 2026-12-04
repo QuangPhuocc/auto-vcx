@@ -437,7 +437,7 @@ export async function getBonbanhValuation(params: {
   isAuto?: boolean;
   isManual?: boolean;
 }): Promise<ValuationResult | null> {
-  const { modelSlug, year, trimSlug, query, rawInput, isAuto, isManual } = params;
+  const { modelSlug, year, trimSlug, rawInput, isAuto, isManual } = params;
   let targetUrl = '';
   let matchedTrim: { slug: string; name: string } | null = null;
   let trims: { slug: string; name: string }[] = [];
@@ -471,10 +471,9 @@ export async function getBonbanhValuation(params: {
     targetUrl = `https://bonbanh.com/oto/${modelSlug}-nam-${year}`;
   } else if (modelSlug) {
     targetUrl = `https://bonbanh.com/oto/${modelSlug}`;
-  } else if (query) {
-    targetUrl = `https://bonbanh.com/oto?q=${encodeURIComponent(query)}`;
   } else {
-    throw new Error('Cần cung cấp dòng xe hoặc từ khóa tìm kiếm');
+    // Không nhận ra dòng xe: tìm theo từ khoá trên Bonbanh trả về xe bất kỳ, giá sẽ sai
+    return null;
   }
 
   try {
@@ -493,12 +492,6 @@ export async function getBonbanhValuation(params: {
           listings = [...listings, ...p2Listings];
         }
       } catch (err) {}
-    }
-
-    if (listings.length === 0 && query && modelSlug) {
-      const fallbackUrl = `https://bonbanh.com/oto?q=${encodeURIComponent(query)}`;
-      const fallbackHtml = await fetchHtml(fallbackUrl);
-      listings = extractListings(fallbackHtml);
     }
 
     const valuation = computeValuation(listings, targetUrl, trims, years, { isAuto, isManual });
@@ -522,6 +515,45 @@ function removeAccents(str: string): string {
     .toLowerCase();
 }
 
+// Tên model quá ngắn hoặc trùng từ thường gặp: chỉ nhận khi đứng ngay sau tên hãng ("mazda 3")
+const AMBIGUOUS_MODELS = ['xe', 'xa', 'is', 'es', 'ka', 'up', 'go', 'mu'];
+
+// "cx-5" khớp cả "cx5", "cx 5"
+const flexPattern = (name: string) =>
+  (removeAccents(name).match(/[a-z]+|[0-9]+|[^a-z0-9\s-]+/g) || [])
+    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[- ]?');
+
+const wholeWord = (pattern: string) => new RegExp(`(?<![a-z0-9])(?:${pattern})(?![a-z0-9])`);
+
+/** Tìm dòng xe trong danh mục: khớp nguyên từ, ưu tiên hãng được gõ ra và tên dài nhất. */
+function findCatalogModel(input: string) {
+  const brandPattern = (b: CarBrand) =>
+    removeAccents(b.name).startsWith('mercedes') ? 'mercedes(?:[- ]?benz)?' : flexPattern(b.name);
+  // Cách gõ thông dụng khác tên trong danh mục: "santa fe"
+  let plain = input.replace(/santa[- ]fe/, 'santafe');
+  const mentioned = cachedBrands.filter(b => wholeWord(brandPattern(b)).test(plain));
+  // Mercedes "C200", "E300" -> "C class", "E class" (trừ khi đã gõ hãng khác, vd "Ford E450")
+  if (mentioned.every(b => removeAccents(b.name).startsWith('mercedes'))) {
+    plain = plain.replace(/(?<![a-z0-9])([ces])[- ]?(180|200|250|300|350|400|450|500|580)(?![a-z0-9])/, '$1 class');
+  }
+
+  let best: { brand: CarBrand; model: { slug: string; name: string } } | null = null;
+  for (const brand of mentioned.length > 0 ? mentioned : cachedBrands) {
+    for (const model of brand.models) {
+      const name = removeAccents(model.name);
+      const needsBrand = name.length === 1 || /^[0-9]+$/.test(name) || AMBIGUOUS_MODELS.includes(name);
+      const pattern = needsBrand
+        ? `(?:${brandPattern(brand)})[- ]?${flexPattern(model.name)}`
+        : flexPattern(model.name);
+      if (wholeWord(pattern).test(plain) && (!best || model.name.length > best.model.name.length)) {
+        best = { brand, model };
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * Phân tích chuỗi nhập xe tự do
  */
@@ -537,18 +569,10 @@ export function parseVehicleInput(text: string) {
   let detectedBrand: CarBrand | null = null;
   let detectedModel: { slug: string; name: string } | null = null;
 
-  for (const b of cachedBrands) {
-    for (const m of b.models) {
-      const modelNorm = m.name.toLowerCase();
-      const modelPlain = removeAccents(modelNorm);
-      const re = new RegExp(`\\b${modelPlain.replace('-', '[- ]?')}\\b`, 'i');
-      if (re.test(plain) || norm.includes(modelNorm)) {
-        detectedBrand = b;
-        detectedModel = m;
-        break;
-      }
-    }
-    if (detectedModel) break;
+  const found = findCatalogModel(plain);
+  if (found) {
+    detectedBrand = found.brand;
+    detectedModel = found.model;
   }
 
   if (!detectedModel) {

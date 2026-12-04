@@ -178,7 +178,17 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
           triggerNotification('success', `Đã lấy giá Bonbanh: ${new Intl.NumberFormat('vi-VN').format(estimate.suggestedValue)} VNĐ`);
         }
       } else {
-        setLookupError('Không tìm thấy tin xe trên Bonbanh. Bạn có thể chọn xe qua danh mục hoặc nhập thủ công.');
+        // Không có giá đáng tin: xoá giá của lần tra trước để người dùng tự nhập
+        setCarValueStr('');
+        setValuationData(null);
+        setAvailableTrims([]);
+        setSelectedTrimSlug('');
+        if (!parsed?.model) {
+          setCarModel('');
+          setLookupError('Chưa nhận ra dòng xe nên không đề xuất giá. Vui lòng nhập Dòng xe và Giá trị xe, hoặc chọn theo danh mục.');
+        } else {
+          setLookupError('Không tìm thấy tin xe trên Bonbanh. Vui lòng nhập Giá trị xe, hoặc chọn theo danh mục.');
+        }
       }
     } catch (err: any) {
       setLookupError(err.message || 'Lỗi kết nối tra cứu');

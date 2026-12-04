@@ -2185,7 +2185,7 @@ export default function App() {
 
   // Download Quote Image handlers
   const handleCopyImage = async () => {
-    if (!resultsRef.current || isGenerating) return;
+    if (!resultsRef.current || isGenerating || carValue <= 0) return;
     flushSync(() => {
       setIsGenerating(true);
     });
@@ -2237,7 +2237,7 @@ export default function App() {
   };
 
   const handleDownloadImage = async () => {
-    if (!resultsRef.current || isGenerating) return;
+    if (!resultsRef.current || isGenerating || carValue <= 0) return;
     flushSync(() => {
       setIsGenerating(true);
     });
@@ -2881,10 +2881,16 @@ export default function App() {
 
               <InternalNotes lines={internalNotes} />
 
+              {carValue <= 0 && (
+                <div className="max-w-[740px] mx-auto w-full rounded-2xl border border-amber-200 bg-amber-50 p-4 text-center text-sm font-semibold text-amber-800">
+                  Chưa có giá trị xe. Nhập Giá trị xe để xem báo giá.
+                </div>
+              )}
+
               {/* PDF/Image Generation Area */}
               <div 
                 ref={resultsRef} 
-                className={`p-4 sm:p-5 bg-slate-50 rounded-3xl border border-slate-200 shadow-inner ${
+                className={`p-4 sm:p-5 bg-slate-50 rounded-3xl border border-slate-200 shadow-inner ${carValue <= 0 ? 'hidden' : ''} ${
                   isGenerating 
                     ? '' 
                     : ((viewMode === 'agent' || viewMode === 'table') ? 'max-w-[740px] mx-auto w-full' : 'w-full')
