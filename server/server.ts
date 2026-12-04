@@ -1758,65 +1758,34 @@ app.post('/api/sync/rates/apply', (req, res) => {
     const db = readDb();
     const oldValue = JSON.parse(JSON.stringify({ rates: db.rates, commissions: db.commissions, vehicles: db.vehicles }));
     
-    // Save rates
-    db.rates = rates;
+    // Save rates. GET /api/rates hides companies with hasRates = false, so the client
+    // never sends their rates back: keep what is stored for them.
+    const sentCompanyIds = new Set(rates.map((r: any) => r.companyId));
+    const hiddenCompanyIds = new Set(db.companies.filter(c => !c.hasRates).map(c => c.id));
+    db.rates = [
+      ...db.rates.filter(r => hiddenCompanyIds.has(r.companyId) && !sentCompanyIds.has(r.companyId)),
+      ...rates
+    ];
 
     // Save vehicles if provided (auto-creation of new vehicles)
     if (vehicles && Array.isArray(vehicles)) {
       db.vehicles = vehicles;
     }
 
-    // Migrate/update default commissions grid too
-    const detailedCategoriesList = [
-      'personal_under_9', 'personal_over_9', 'training', 'bus', 'internal', 'grab', 'taxi', 
-      'self_drive', 'commercial_under_9', 'commercial_over_9', 'commercial_interprovincial', 
-      'demo_car', 'money_car', 'truck_non_commercial_under_10', 'truck_non_commercial_over_10', 
-      'truck_commercial_under_10', 'truck_commercial_over_10', 'truck_refrigerated_under_3_5', 
-      'truck_refrigerated_over_3_5', 'truck_mining', 'truck_fuel', 'truck_oversized', 'truck_other', 
-      'specialized_ambulance', 'specialized_fire', 'specialized_ladder', 'specialized_sanitation', 
-      'specialized_sweeper', 'specialized_concrete', 'specialized_drill', 'specialized_tanker', 
-      'specialized_other', 'tractor', 'trailer_flatbed', 'trailer_tipper', 'trailer_specialized', 
-      'pickup', 'van_minivan', 'pickup_other'
-    ];
-
-    const mapToDbCarType = (type: string): string => {
-      if (['personal_under_9', 'personal_over_9', 'demo_car'].includes(type)) return 'personal';
-      if (['grab'].includes(type)) return 'grab';
-      if (['taxi'].includes(type)) return 'taxi';
-      if (['bus', 'self_drive', 'commercial_under_9', 'commercial_over_9', 'commercial_interprovincial'].includes(type)) return 'commercial_passenger';
-      if (['training'].includes(type)) return 'training';
-      if (['internal'].includes(type)) return 'internal';
-      if (['money_car', 'truck_fuel', 'specialized_ambulance', 'specialized_fire', 'specialized_ladder', 'specialized_sanitation', 'specialized_sweeper', 'specialized_concrete', 'specialized_drill', 'specialized_tanker', 'specialized_other'].includes(type)) return 'specialized';
-      if (['truck_non_commercial_under_10', 'truck_non_commercial_over_10'].includes(type)) return 'truck_non_commercial';
-      if (['truck_commercial_under_10', 'truck_commercial_over_10', 'truck_oversized', 'truck_other'].includes(type)) return 'truck_commercial';
-      if (['truck_refrigerated_under_3_5', 'truck_refrigerated_over_3_5', 'truck_mining'].includes(type)) return 'truck_refrigerated';
-      if (['tractor'].includes(type)) return 'tractor';
-      if (['trailer_flatbed', 'trailer_tipper', 'trailer_specialized'].includes(type)) return 'trailer';
-      if (['pickup', 'pickup_other'].includes(type)) return 'pickup';
-      if (['van_minivan'].includes(type)) return 'van_minivan';
-      return type;
-    };
-
-    const newCommissions: CommissionRule[] = [];
-    detailedCategoriesList.forEach(catId => {
-      const dbType = mapToDbCarType(catId);
-      const activeCompanyIds = db.companies.map(c => c.id);
-      
-      activeCompanyIds.forEach(compId => {
-        const existing = db.commissions.find(c => c.companyId === compId && c.carType === dbType);
-        const rules = existing ? existing.rules : [{ maxVal: null, rate: 0.15 }];
-        newCommissions.push({
-          id: `${catId}_${compId}`,
-          carType: catId,
-          companyId: compId,
-          rules: JSON.parse(JSON.stringify(rules))
+    // Saving rates must never change existing commissions: only add the missing
+    // (vehicle, company) pairs, e.g. for a vehicle type created by this upload.
+    const existingCommissionKeys = new Set(db.commissions.map(c => `${c.carType}|${c.companyId}`));
+    db.vehicles.forEach(vehicle => {
+      db.companies.forEach(company => {
+        if (existingCommissionKeys.has(`${vehicle.id}|${company.id}`)) return;
+        db.commissions.push({
+          id: `${vehicle.id}_${company.id}`,
+          carType: vehicle.id,
+          companyId: company.id,
+          rules: [{ maxVal: null, rate: 0.15 }]
         });
       });
     });
-
-    if (newCommissions.length > 0) {
-      db.commissions = newCommissions;
-    }
 
     writeDb(db);
     const newValue = JSON.parse(JSON.stringify({ rates: db.rates, commissions: db.commissions, vehicles: db.vehicles }));

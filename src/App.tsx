@@ -16,6 +16,7 @@ import { Navbar } from './components/Navbar';
 import { ProfileModal } from './components/ProfileModal';
 import type { AgeBracket, User, InsuranceCompany, RateSubRule, RateRule, BankReferral } from './types';
 import { EV_MODELS, BANK_OPTIONS, COLOR_PRESETS, VEHICLE_OPTIONS, COMPANY_ORDER } from './constants';
+import RateEditor from './components/RateEditor';
 import { getCompanyStyles, mapToDbCarType, formatCommissionValue, isSameCommission, getEditRateValue, formatCurrency } from './utils/formatters';
 
 export default function App() {
@@ -1383,80 +1384,6 @@ export default function App() {
     setBankReferralsPreviewData(null);
     if (bankReferralsFileInputRef.current) bankReferralsFileInputRef.current.value = '';
     triggerNotification('warning', 'Đã hủy xem trước file Excel.');
-  };
-
-  const handleUpdateMinPremium = (carTypeId: string, ruleIndex: number, newValue: number | null, evModelTarget?: string | null) => {
-    const targetSet = ratesPreviewData ? setRatesPreviewData : setRatesData;
-    targetSet((prev: any[] | null) => {
-      if (!prev) return null;
-      return prev.map(item => {
-        if (item.carType === carTypeId && 
-            item.companyId === selectedInsurerForEdit && 
-            item.isEV === editIsEV && 
-            (!editIsEV || (item.evModel || 'Mọi dòng xe') === (evModelTarget || 'Mọi dòng xe'))) {
-          const updatedRules = [...item.rules];
-          updatedRules[ruleIndex] = {
-            ...updatedRules[ruleIndex],
-            minPremium: newValue
-          };
-          return {
-            ...item,
-            rules: updatedRules
-          };
-        }
-        return item;
-      });
-    });
-  };
-
-  const handleUpdateDeductible = (carTypeId: string, ruleIndex: number, newValue: number | null, evModelTarget?: string | null) => {
-    const targetSet = ratesPreviewData ? setRatesPreviewData : setRatesData;
-    targetSet((prev: any[] | null) => {
-      if (!prev) return null;
-      return prev.map(item => {
-        if (item.carType === carTypeId && 
-            item.companyId === selectedInsurerForEdit && 
-            item.isEV === editIsEV && 
-            (!editIsEV || (item.evModel || 'Mọi dòng xe') === (evModelTarget || 'Mọi dòng xe'))) {
-          const updatedRules = [...item.rules];
-          updatedRules[ruleIndex] = {
-            ...updatedRules[ruleIndex],
-            deductible: newValue
-          };
-          return {
-            ...item,
-            rules: updatedRules
-          };
-        }
-        return item;
-      });
-    });
-  };
-
-  const handleUpdateRate = (carTypeId: string, ruleIndex: number, ageBracket: number, newValue: number, evModelTarget?: string | null) => {
-    const targetSet = ratesPreviewData ? setRatesPreviewData : setRatesData;
-    targetSet((prev: any[] | null) => {
-      if (!prev) return null;
-      return prev.map(item => {
-        if (item.carType === carTypeId && 
-            item.companyId === selectedInsurerForEdit && 
-            item.isEV === editIsEV && 
-            (!editIsEV || (item.evModel || 'Mọi dòng xe') === (evModelTarget || 'Mọi dòng xe'))) {
-          const updatedRules = [...item.rules];
-          const updatedRates = [...updatedRules[ruleIndex].rates] as number[];
-          updatedRates[ageBracket] = newValue;
-          updatedRules[ruleIndex] = {
-            ...updatedRules[ruleIndex],
-            rates: updatedRates
-          };
-          return {
-            ...item,
-            rules: updatedRules
-          };
-        }
-        return item;
-      });
-    });
   };
 
   // ==========================================
@@ -4193,41 +4120,6 @@ export default function App() {
                     </p>
                   </div>
 
-                  {(ratesPreviewData || ratesData.length > 0) && (
-                    <div className="flex flex-wrap items-center gap-3">
-                      {/* Engine Type Filter (Xe xăng/dầu vs Xe điện) */}
-                      <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setEditIsEV(false)}
-                          className={`px-3 py-1.5 rounded-lg transition-all ${!editIsEV ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                        >
-                          Xe Xăng/Dầu
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditIsEV(true)}
-                          className={`px-3 py-1.5 rounded-lg transition-all ${editIsEV ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                        >
-                          Xe điện (EV)
-                        </button>
-                      </div>
-
-                      {/* Hãng bảo hiểm selector */}
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl">
-                        <span>Hãng:</span>
-                        <select 
-                          value={selectedInsurerForEdit}
-                          onChange={e => setSelectedInsurerForEdit(e.target.value)}
-                          className="bg-transparent border-none outline-none font-bold text-blue-600 bg-white rounded cursor-pointer"
-                        >
-                          {companies.filter(c => c.hasRates).map(c => (
-                            <option key={c.id} value={c.id}>{c.name} ({c.id})</option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {!ratesPreviewData && ratesData.length === 0 ? (
@@ -4239,175 +4131,19 @@ export default function App() {
                     </p>
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-2xl border border-slate-200 max-h-[600px] overflow-y-auto w-full">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-bold uppercase tracking-wider sticky top-0 z-10">
-                          <th className="p-3 text-left whitespace-nowrap min-w-[200px]">Loại xe / Nghiệp vụ</th>
-                          <th className="p-3 text-left whitespace-nowrap">Dòng xe</th>
-                          <th className="p-3 text-center whitespace-nowrap">Giá trị xe (triệu)</th>
-                          <th className="p-3 text-center whitespace-nowrap font-bold text-blue-700 bg-blue-50/30">&lt; 3 năm</th>
-                          <th className="p-3 text-center whitespace-nowrap font-bold text-blue-700 bg-blue-50/30">3 - 6 năm</th>
-                          <th className="p-3 text-center whitespace-nowrap font-bold text-blue-700 bg-blue-50/30">6 - 10 năm</th>
-                          <th className="p-3 text-center whitespace-nowrap font-bold text-blue-700 bg-blue-50/30">10 - 15 năm</th>
-                          <th className="p-3 text-center whitespace-nowrap font-bold text-blue-700 bg-blue-50/30">15 - 20 năm</th>
-                          <th className="p-3 text-center whitespace-nowrap font-bold text-blue-700 bg-blue-50/30">&gt; 20 năm</th>
-                          <th className="p-3 text-center whitespace-nowrap font-bold text-emerald-700 bg-emerald-50/30">Phí tối thiểu</th>
-                          <th className="p-3 text-center whitespace-nowrap font-bold text-teal-700 bg-teal-50/30">Mức khấu trừ</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-xs font-semibold text-slate-700">
-                        {(() => {
-                          const activeRatesSource = ratesPreviewData || ratesData;
-                          const filteredOptions = vehiclesList.filter(opt => {
-                            if (editIsEV) {
-                              return activeRatesSource.some(r => 
-                                r.companyId === selectedInsurerForEdit && 
-                                r.carType === opt.id && 
-                                r.isEV === true
-                              );
-                            }
-                            return true;
-                          });
-
-                          if (filteredOptions.length === 0) {
-                            return (
-                              <tr>
-                                <td colSpan={11} className="p-8 text-center text-slate-400 font-bold">
-                                  Không tìm thấy loại xe nào phù hợp
-                                </td>
-                              </tr>
-                            );
-                          }
-
-                          // Group filtered options by their group prefix for clean display
-                          let currentGroup = '';
-
-                          return filteredOptions.flatMap(opt => {
-                            const activeRatesSource = ratesPreviewData || ratesData;
-                            const matchedRules = activeRatesSource.filter(r => 
-                              r.companyId === selectedInsurerForEdit && 
-                              r.carType === opt.id && 
-                              r.isEV === editIsEV
-                            );
-
-                            const rulesToRender = matchedRules.length > 0 
-                              ? matchedRules 
-                              : [{
-                                  id: `${opt.id}_${selectedInsurerForEdit}${editIsEV ? '_ev' : ''}`,
-                                  carType: opt.id,
-                                  companyId: selectedInsurerForEdit,
-                                  isEV: editIsEV,
-                                  evModel: 'Mọi dòng xe',
-                                  rules: [{ maxVal: null, rates: [0, 0, 0, 0, 0, 0] as number[] }]
-                                }];
-
-                            const groupRows: React.ReactNode[] = [];
-
-                            // Group header row
-                            if (opt.group !== currentGroup) {
-                              currentGroup = opt.group;
-                              groupRows.push(
-                                <tr key={`group-${opt.group}`} className="bg-slate-50/50">
-                                  <td colSpan={11} className="p-3 font-extrabold text-slate-500 uppercase tracking-wide text-[10px]">
-                                    {opt.group}
-                                  </td>
-                                </tr>
-                              );
-                            }
-
-                            rulesToRender.forEach(ruleItem => {
-                              const subRules = ruleItem.rules || [{ maxVal: null, rates: [0, 0, 0, 0, 0, 0] as number[] }];
-                              const totalSubRows = subRules.length;
-
-                              subRules.forEach((rule, ruleIdx) => {
-                                const limitText = rule.maxVal === null 
-                                  ? 'Mọi giá trị' 
-                                  : `Dưới ${(rule.maxVal / 1e6).toFixed(0)}`;
-
-                                groupRows.push(
-                                  <tr key={`${ruleItem.id}-${ruleIdx}`} className="hover:bg-slate-50/50 transition-colors border-b border-slate-100">
-                                    {ruleIdx === 0 ? (
-                                      <>
-                                        <td className="p-3 font-bold text-slate-800 align-middle border-r border-slate-100" rowSpan={totalSubRows}>
-                                          {opt.name}
-                                        </td>
-                                        <td className="p-3 text-slate-600 font-bold align-middle bg-slate-50/10 border-r border-slate-100" rowSpan={totalSubRows}>
-                                          {ruleItem.evModel || 'Mọi dòng xe'}
-                                        </td>
-                                      </>
-                                    ) : null}
-                                    <td className="p-2 text-center text-slate-600 font-semibold bg-slate-50/30">
-                                      {limitText}
-                                    </td>
-                                    {[0, 1, 2, 3, 4, 5].map(ageIdx => {
-                                      const val = rule.rates[ageIdx] ?? 0;
-                                      return (
-                                        <td key={ageIdx} className="p-1 text-center">
-                                          <div className="flex items-center justify-center border border-slate-200 rounded-lg px-1 py-1 bg-slate-50/50 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500">
-                                            <input 
-                                              type="number"
-                                              step="any"
-                                              value={val === 0 ? '' : val}
-                                              placeholder="0"
-                                              onChange={(e) => {
-                                                const parsed = parseFloat(e.target.value);
-                                                handleUpdateRate(opt.id, ruleIdx, ageIdx, isNaN(parsed) ? 0 : parsed, ruleItem.evModel);
-                                              }}
-                                              className="w-12 bg-transparent border-none text-center outline-none text-xs font-bold text-slate-800 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                            />
-                                            <span className="text-[10px] font-black text-slate-400">%</span>
-                                          </div>
-                                        </td>
-                                      );
-                                    })}
-                                    
-                                    {/* Phí tối thiểu input */}
-                                    <td className="p-1 text-center">
-                                      <div className="flex items-center justify-center border border-slate-200 rounded-lg px-1 py-1 bg-slate-50/50 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500">
-                                        <input 
-                                          type="text"
-                                          value={rule.minPremium !== undefined && rule.minPremium !== null ? rule.minPremium.toLocaleString('vi-VN') : ''}
-                                          placeholder="0"
-                                          onChange={(e) => {
-                                            const cleanVal = e.target.value.replace(/\D/g, '');
-                                            const parsed = parseInt(cleanVal, 10);
-                                            handleUpdateMinPremium(opt.id, ruleIdx, isNaN(parsed) ? null : parsed, ruleItem.evModel);
-                                          }}
-                                          className="w-20 bg-transparent border-none text-center outline-none text-xs font-bold text-slate-800"
-                                        />
-                                        <span className="text-[10px] font-black text-slate-400 ml-0.5">đ</span>
-                                      </div>
-                                    </td>
-
-                                    {/* Mức khấu trừ input */}
-                                    <td className="p-1 text-center">
-                                      <div className="flex items-center justify-center border border-slate-200 rounded-lg px-1 py-1 bg-slate-50/50 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500">
-                                        <input 
-                                          type="text"
-                                          value={rule.deductible !== undefined && rule.deductible !== null ? rule.deductible.toLocaleString('vi-VN') : ''}
-                                          placeholder="0"
-                                          onChange={(e) => {
-                                            const cleanVal = e.target.value.replace(/\D/g, '');
-                                            const parsed = parseInt(cleanVal, 10);
-                                            handleUpdateDeductible(opt.id, ruleIdx, isNaN(parsed) ? null : parsed, ruleItem.evModel);
-                                          }}
-                                          className="w-20 bg-transparent border-none text-center outline-none text-xs font-bold text-slate-800"
-                                        />
-                                        <span className="text-[10px] font-black text-slate-400 ml-0.5">đ</span>
-                                      </div>
-                                    </td>
-                                  </tr>
-                                );
-                              });
-                            });
-
-                            return groupRows;
-                          });
-                        })()}
-                        </tbody>
-                      </table>
-                    </div>
+                  <RateEditor
+                    rates={ratesPreviewData || ratesData}
+                    onChange={updater => {
+                      if (ratesPreviewData) setRatesPreviewData(prev => (prev ? updater(prev) : prev));
+                      else setRatesData(updater);
+                    }}
+                    vehicles={vehiclesList}
+                    companies={orderedCompanies.filter(c => c.hasRates)}
+                    companyId={selectedInsurerForEdit}
+                    onCompanyChange={setSelectedInsurerForEdit}
+                    isEV={editIsEV}
+                    onEngineChange={setEditIsEV}
+                  />
                   )}
                 </div>
               </div>
