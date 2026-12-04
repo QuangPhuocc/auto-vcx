@@ -24,6 +24,7 @@ interface BetaCalculatorFormProps {
   setCarType: (v: string) => void;
   carModel: string;
   setCarModel: (v: string) => void;
+  setLookupText: (v: string) => void;
   manufactureYear: number;
   setManufactureYear: (v: number) => void;
   carValue: number;
@@ -56,6 +57,7 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
   setCarType,
   carModel,
   setCarModel,
+  setLookupText,
   manufactureYear,
   setManufactureYear,
   carValue,
@@ -126,6 +128,7 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
 
     setIsLoading(true);
     setLookupError('');
+    setLookupText(text);
 
     try {
       const res = await fetch('/api/bonbanh/quick-estimate', {
@@ -215,6 +218,7 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
       // Điền thông tin dòng xe và năm sản xuất vào form
       const modelObj = currentModels.find(m => m.slug === selectedModelSlug);
       if (modelObj) {
+        setLookupText('');
         setCarModel(`${currentBrand.name} ${modelObj.name}`);
       }
       setManufactureYear(catalogYear);
@@ -583,7 +587,7 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
             type="text" 
             placeholder="VD: Toyota Vios..."
             value={carModel}
-            onChange={(e) => setCarModel(e.target.value)}
+            onChange={(e) => { setCarModel(e.target.value); setLookupText(''); }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') yearRef.current?.focus();
             }}

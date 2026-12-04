@@ -21,6 +21,12 @@ export interface User {
   createdAt: string;
 }
 
+export interface CompanyNote {
+  text: string;
+  scope: string; // 'all' | 'personal' (xe không KD chở người) | mã loại xe
+  internal: boolean; // true: chỉ người đã đăng nhập thấy, không nằm trong ảnh báo giá
+}
+
 export interface InsuranceCompany {
   id: string;
   name: string;
@@ -28,6 +34,8 @@ export interface InsuranceCompany {
   text?: string;
   border?: string;
   hasRates: boolean; // CRUD insurance company: if hasRates is false, do not display fee rate
+  notes?: CompanyNote[];
+  blockedModels?: string; // dòng xe không nhận, cách nhau bằng dấu phẩy
 }
 
 export interface RateRule {
@@ -316,7 +324,9 @@ export const getSqliteDb = (): SqlJsDatabase => {
         color TEXT,
         text TEXT,
         border TEXT,
-        hasRates INTEGER
+        hasRates INTEGER,
+        notes TEXT,
+        blockedModels TEXT
       );
       CREATE TABLE IF NOT EXISTS rates (
         id TEXT PRIMARY KEY,
@@ -364,6 +374,14 @@ export const getSqliteDb = (): SqlJsDatabase => {
       );
     `);
     
+    // Thêm cột mới cho database đã có sẵn
+    const companyColumns = (sqliteDb.prepare('PRAGMA table_info(companies)').all() as any[]).map(c => c.name);
+    for (const column of ['notes', 'blockedModels']) {
+      if (!companyColumns.includes(column)) {
+        sqliteDb.exec(`ALTER TABLE companies ADD COLUMN ${column} TEXT`);
+      }
+    }
+
     // Check if migration is needed (table users has 0 rows and db.json exists)
     const userCount = (sqliteDb.prepare('SELECT COUNT(*) as count FROM users').get() as any).count;
     if (userCount === 0 && fs.existsSync(DB_PATH)) {
@@ -526,7 +544,9 @@ export const readDb = (): DbSchema => {
         color: c.color,
         text: c.text || undefined,
         border: c.border || undefined,
-        hasRates: c.hasRates === 1
+        hasRates: c.hasRates === 1,
+        notes: c.notes ? JSON.parse(c.notes) : [],
+        blockedModels: c.blockedModels || ''
       })),
       rates: rates.map(r => ({
         id: r.id,
@@ -602,11 +622,11 @@ export const writeDb = (dbSchema: DbSchema) => {
     // 2. Companies
     db.prepare('DELETE FROM companies').run();
     const insertCompany = db.prepare(`
-      INSERT INTO companies (id, name, color, text, border, hasRates)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO companies (id, name, color, text, border, hasRates, notes, blockedModels)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const c of dbSchema.companies) {
-      insertCompany.run(c.id, c.name, c.color, c.text || '', c.border || '', c.hasRates ? 1 : 0);
+      insertCompany.run(c.id, c.name, c.color, c.text || '', c.border || '', c.hasRates ? 1 : 0, JSON.stringify(c.notes || []), c.blockedModels || '');
     }
     
     // 3. Rates

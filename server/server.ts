@@ -580,9 +580,23 @@ app.delete('/api/users/:id', (req, res) => {
 // INSURANCE COMPANY ENDPOINTS
 // ==========================================
 
+// Chỉ giữ các trường hợp lệ của ghi chú gửi lên
+function cleanNotes(notes: unknown) {
+  if (!Array.isArray(notes)) return [];
+  return notes
+    .map((n: any) => ({
+      text: String(n?.text || '').trim(),
+      scope: String(n?.scope || 'all'),
+      internal: !!n?.internal
+    }))
+    .filter(n => n.text);
+}
+
 app.get('/api/companies', (req, res) => {
   const db = readDb();
-  res.json(db.companies);
+  // Khách chưa đăng nhập không được nhận ghi chú nội bộ
+  if (getAuthUser(req)) return res.json(db.companies);
+  res.json(db.companies.map(c => ({ ...c, notes: (c.notes || []).filter(n => !n.internal) })));
 });
 
 app.post('/api/companies', (req, res) => {
@@ -591,7 +605,7 @@ app.post('/api/companies', (req, res) => {
     return res.status(403).json({ message: 'Chỉ MASTER mới được quản lý hãng bảo hiểm' });
   }
 
-  const { id, name, color, hasRates } = req.body;
+  const { id, name, color, hasRates, notes, blockedModels } = req.body;
   const db = readDb();
 
   if (db.companies.some(c => c.id === id)) {
@@ -604,7 +618,9 @@ app.post('/api/companies', (req, res) => {
     color, 
     text: '', 
     border: '', 
-    hasRates 
+    hasRates,
+    notes: cleanNotes(notes),
+    blockedModels: String(blockedModels || '').trim()
   };
   db.companies.push(newCompany);
   writeDb(db);
@@ -620,7 +636,7 @@ app.put('/api/companies/:id', (req, res) => {
   }
 
   const { id } = req.params;
-  const { name, color, hasRates } = req.body;
+  const { name, color, hasRates, notes, blockedModels } = req.body;
   const db = readDb();
 
   const company = db.companies.find(c => c.id === id);
@@ -631,6 +647,8 @@ app.put('/api/companies/:id', (req, res) => {
   if (name) company.name = name;
   if (color) company.color = color;
   if (hasRates !== undefined) company.hasRates = hasRates;
+  if (notes !== undefined) company.notes = cleanNotes(notes);
+  if (blockedModels !== undefined) company.blockedModels = String(blockedModels).trim();
 
   writeDb(db);
   const newValue = JSON.parse(JSON.stringify(company));

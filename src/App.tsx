@@ -14,9 +14,10 @@ import { UsersTab } from './components/UsersTab';
 import { LogsTab } from './components/LogsTab';
 import { Navbar } from './components/Navbar';
 import { ProfileModal } from './components/ProfileModal';
-import type { AgeBracket, User, InsuranceCompany, RateSubRule, RateRule, BankReferral } from './types';
+import type { AgeBracket, User, InsuranceCompany, RateSubRule, RateRule, BankReferral, CompanyNote } from './types';
 import { EV_MODELS, BANK_OPTIONS, COLOR_PRESETS, VEHICLE_OPTIONS, COMPANY_ORDER } from './constants';
 import RateEditor from './components/RateEditor';
+import { CompanyNotesEditor, QuoteNotes, InternalNotes, collectNotes, findBlockedModel } from './components/CompanyNotes';
 import { getCompanyStyles, mapToDbCarType, formatCommissionValue, isSameCommission, getEditRateValue, formatCurrency } from './utils/formatters';
 
 export default function App() {
@@ -94,6 +95,7 @@ export default function App() {
   const [carType, setCarType] = useState('personal_under_9');
   const [evModel, setEvModel] = useState('gas');
   const [carModel, setCarModel] = useState('');
+  const [lookupText, setLookupText] = useState(''); // chữ gõ ở ô tra cứu nhanh, dùng để nhận ra dòng xe bị từ chối
   const [manufactureYear, setManufactureYear] = useState<number>(currentYear);
   const [carValueStr, setCarValueStr] = useState<string>('500000000');
   const [seatCount, setSeatCount] = useState<number>(5);
@@ -153,6 +155,8 @@ export default function App() {
   const [newCompanyText, setNewCompanyText] = useState('');
   const [newCompanyBorder, setNewCompanyBorder] = useState('');
   const [newCompanyHasRates, setNewCompanyHasRates] = useState(true);
+  const [newCompanyNotes, setNewCompanyNotes] = useState<CompanyNote[]>([]);
+  const [newCompanyBlockedModels, setNewCompanyBlockedModels] = useState('');
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
   const [isDragActive, setIsDragActive] = useState(false);
 
@@ -225,16 +229,22 @@ export default function App() {
     }
   }, [token]);
 
-  // Load initial guest & user configurations
-  useEffect(() => {
-    // Load Companies (Available to guest)
-    fetch('/api/companies')
+  const loadCompanies = () => {
+    fetch('/api/companies', { headers: token ? { Authorization: `Bearer ${token}` } : {} })
       .then(res => res.json())
       .then(data => {
         setCompanies(data);
         setSelectedCompanies(data.filter((c: any) => c.hasRates !== false).map((c: any) => c.id));
       });
+  };
 
+  // Load Companies (Available to guest)
+  useEffect(() => {
+    loadCompanies();
+  }, [token]);
+
+  // Load initial guest & user configurations
+  useEffect(() => {
     // Load Rates Data (Available to guest)
     fetch('/api/rates')
       .then(res => res.json())
@@ -865,6 +875,8 @@ export default function App() {
     setNewCompanyText(c.text || '');
     setNewCompanyBorder(c.border || '');
     setNewCompanyHasRates(c.hasRates);
+    setNewCompanyNotes(c.notes || []);
+    setNewCompanyBlockedModels(c.blockedModels || '');
   };
 
   const handleCancelEditCompany = () => {
@@ -875,6 +887,8 @@ export default function App() {
     setNewCompanyText('');
     setNewCompanyBorder('');
     setNewCompanyHasRates(true);
+    setNewCompanyNotes([]);
+    setNewCompanyBlockedModels('');
   };
 
   // Google Sheets Sync handler
@@ -1073,7 +1087,9 @@ export default function App() {
         color: newCompanyColor,
         text: '',
         border: '',
-        hasRates: newCompanyHasRates
+        hasRates: newCompanyHasRates,
+        notes: newCompanyNotes,
+        blockedModels: newCompanyBlockedModels
       })
     })
     .then(async res => {
@@ -1083,12 +1099,7 @@ export default function App() {
       handleCancelEditCompany();
       
       // Reload
-      fetch('/api/companies')
-        .then(res => res.json())
-        .then(data => {
-          setCompanies(data);
-          setSelectedCompanies(data.filter((c: any) => c.hasRates !== false).map((c: any) => c.id));
-        });
+      loadCompanies();
     })
     .catch(err => {
       triggerNotification('error', err.message);
@@ -1108,13 +1119,8 @@ export default function App() {
         throw new Error(data.message || 'Delete company failed');
       }
       triggerNotification('success', `Đã xoá hãng bảo hiểm ${name}`);
-      
-      fetch('/api/companies')
-        .then(res => res.json())
-        .then(data => {
-          setCompanies(data);
-          setSelectedCompanies(data.filter((c: any) => c.hasRates !== false).map((c: any) => c.id));
-        });
+
+      loadCompanies();
     })
     .catch(err => {
       triggerNotification('error', err.message);
@@ -2113,7 +2119,8 @@ export default function App() {
 
   // Display filter / sorting quotes
   const displayQuotes = useMemo(() => {
-    let result = quotes.filter(q => selectedCompanies.includes(q.company.id) && q.isAvailable && q.rate > 0 && q.company.hasRates !== false);
+    let result = quotes.filter(q => selectedCompanies.includes(q.company.id) && q.isAvailable && q.rate > 0 && q.company.hasRates !== false
+      && !findBlockedModel(q.company, [carModel, lookupText]));
 
     const getNumericPremium = (quote: any) => {
       const customVal = customDiscountedPremiums[quote.company.id];
@@ -2154,7 +2161,18 @@ export default function App() {
       });
     }
     return result;
-  }, [quotes, selectedCompanies, sortBy, customDiscountedPremiums, customBasePremiums, currentUser]);
+  }, [quotes, selectedCompanies, sortBy, customDiscountedPremiums, customBasePremiums, currentUser, carModel, lookupText]);
+
+  // Ghi chú theo các hãng đang báo giá; hãng từ chối dòng xe thì ghi lý do
+  const blockedLines = quotes
+    .filter(q => selectedCompanies.includes(q.company.id) && q.rate > 0 && q.company.hasRates !== false)
+    .flatMap(q => {
+      const model = findBlockedModel(q.company, [carModel, lookupText]);
+      return model ? [{ companyName: q.company.name, text: `Không nhận bảo hiểm dòng xe ${model}.` }] : [];
+    });
+  const quotedCompanies = displayQuotes.filter(q => q.isAvailable).map(q => q.company);
+  const customerNotes = [...blockedLines, ...collectNotes(quotedCompanies, carType, false)];
+  const internalNotes = currentUser ? collectNotes(quotedCompanies, carType, true) : [];
 
   // Title text for the quote results block
   const titleText = useMemo(() => {
@@ -2455,6 +2473,7 @@ export default function App() {
                   setCarType={setCarType}
                   carModel={carModel}
                   setCarModel={setCarModel}
+                  setLookupText={setLookupText}
                   manufactureYear={manufactureYear}
                   setManufactureYear={setManufactureYear}
                   carValue={carValue}
@@ -2550,7 +2569,7 @@ export default function App() {
                     type="text" 
                     placeholder="VD: Toyota Vios..."
                     value={carModel}
-                    onChange={(e) => setCarModel(e.target.value)}
+                    onChange={(e) => { setCarModel(e.target.value); setLookupText(''); }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') yearRef.current?.focus();
                     }}
@@ -2859,6 +2878,8 @@ export default function App() {
                   );
                 })}
               </div>
+
+              <InternalNotes lines={internalNotes} />
 
               {/* PDF/Image Generation Area */}
               <div 
@@ -3250,6 +3271,14 @@ export default function App() {
                             </tr>
                           )}
 
+                          {customerNotes.length > 0 && (
+                            <tr className="border-none">
+                              <td colSpan={totalColumns} className="p-2 pt-0 border-none">
+                                <QuoteNotes lines={customerNotes} />
+                              </td>
+                            </tr>
+                          )}
+
                           {/* Contact Row */}
                           {currentUser && (
                             <tr className="border-none">
@@ -3412,6 +3441,15 @@ export default function App() {
                             </tr>
                           )}
 
+                          {customerNotes.length > 0 && (
+                            <tr className="border-none">
+                              <td colSpan={3} className="p-2 pt-0 border-none">
+                                <QuoteNotes lines={customerNotes} />
+                              </td>
+                              {showDiscount && <td className="border-none"></td>}
+                            </tr>
+                          )}
+
                           {/* Contact Row - Strictly inside colSpan 3 */}
                           {currentUser && (
                             <tr className="border-none">
@@ -3447,6 +3485,12 @@ export default function App() {
                     </div>
                   );
                 })()}
+
+                {viewMode === 'grid' && customerNotes.length > 0 && (
+                  <div className="mt-4">
+                    <QuoteNotes lines={customerNotes} />
+                  </div>
+                )}
 
                 {/* Combined Benefits Summary & Zalo Contact Block (for grid view) */}
                 {viewMode === 'grid' && (
@@ -4256,10 +4300,18 @@ export default function App() {
                     </div>
                   </div>
 
+                  <CompanyNotesEditor
+                    notes={newCompanyNotes}
+                    onNotesChange={setNewCompanyNotes}
+                    blockedModels={newCompanyBlockedModels}
+                    onBlockedModelsChange={setNewCompanyBlockedModels}
+                    vehicles={vehiclesList}
+                  />
+
                   <label className="flex items-center gap-3 cursor-pointer">
                     <div className="relative">
-                      <input 
-                        type="checkbox" 
+                      <input
+                        type="checkbox"
                         checked={newCompanyHasRates}
                         onChange={(e) => setNewCompanyHasRates(e.target.checked)}
                         className="sr-only peer"
@@ -4311,7 +4363,14 @@ export default function App() {
                       {orderedCompanies.map(c => (
                         <tr key={c.id} className="hover:bg-slate-50/50 transition-colors">
                           <td className="p-4 font-bold text-slate-800">{c.id}</td>
-                          <td className="p-4 font-bold text-slate-800">{c.name}</td>
+                          <td className="p-4 font-bold text-slate-800">
+                            {c.name}
+                            {((c.notes?.length || 0) > 0 || c.blockedModels) && (
+                              <div className="mt-0.5 text-[10px] font-semibold text-amber-700">
+                                {c.notes?.length || 0} ghi chú{c.blockedModels ? ` · không nhận: ${c.blockedModels}` : ''}
+                              </div>
+                            )}
+                          </td>
                           <td className="p-4">
                             {(() => {
                               const compStyle = getCompanyStyles(c);

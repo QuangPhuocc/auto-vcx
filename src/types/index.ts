@@ -13,6 +13,12 @@ export interface User {
   status?: string;
 }
 
+export interface CompanyNote {
+  text: string;
+  scope: string; // 'all' | 'personal' (xe không KD chở người) | mã loại xe
+  internal: boolean;
+}
+
 export interface InsuranceCompany {
   id: string;
   name: string;
@@ -20,6 +26,8 @@ export interface InsuranceCompany {
   text?: string;
   border?: string;
   hasRates: boolean;
+  notes?: CompanyNote[];
+  blockedModels?: string;
 }
 
 export interface RateSubRule {
