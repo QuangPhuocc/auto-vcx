@@ -15,6 +15,7 @@ const PATTERNS: [RegExp, string][] = [
   [/\bvf[- ]?7\b/, 'VF7'],
   [/\bvf[- ]?8\b/, 'VF8'],
   [/\bvf[- ]?9\b/, 'VF9'],
+  [/hybrid|\bphev\b|\bhev\b|e:hev|\d\.\dhv\b/, 'hybrid'],
   // Xe điện không có biểu phí riêng
   [/\b(lac hong|ev|xe dien|thuan dien|wuling|taycan|eq[abes]|atto|dolphin)\b/, 'other'],
 ];

@@ -36,6 +36,8 @@ interface BetaCalculatorFormProps {
   setProfit: (v: string) => void;
   evModel: string;
   setEvModel: (v: string) => void;
+  isMazda: boolean;
+  setIsMazda: (v: boolean) => void;
   showSeatCount: boolean;
   seatCount: number;
   setSeatCount: (v: number) => void;
@@ -69,6 +71,8 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
   setProfit,
   evModel,
   setEvModel,
+  isMazda,
+  setIsMazda,
   showSeatCount,
   seatCount,
   setSeatCount,
@@ -729,6 +733,10 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
               <option key={opt.id} value={opt.id}>{opt.name}</option>
             ))}
           </select>
+          <label className="mt-1 flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer">
+            <input type="checkbox" checked={isMazda} onChange={(e) => setIsMazda(e.target.checked)} />
+            Xe Mazda (PVI giảm riêng)
+          </label>
         </div>
       </div>
     </div>

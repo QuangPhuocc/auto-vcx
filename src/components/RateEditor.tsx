@@ -229,7 +229,8 @@ export default function RateEditor({
       companyId,
       isEV: true,
       evModel: id,
-      rules: [{ maxVal: null, rates: [0], minPremium: null, deductible: null, year: new Date().getFullYear() }]
+      // Hybrid is priced by car age like petrol; electric models are priced by production year.
+      rules: [id === 'hybrid' ? emptyBand() : { maxVal: null, rates: [0], minPremium: null, deductible: null, year: new Date().getFullYear() }]
     }]);
     setModel(id);
   };
@@ -397,9 +398,9 @@ export default function RateEditor({
 
           {isEV && (
             <div className="flex flex-wrap items-center gap-1.5">
-              {models.length > 1 && models.map(m => (
+              {(models.length > 1 || models.some(m => m)) && models.map(m => (
                 <button key={m} type="button" onClick={() => setModel(m)} className={chip(m === activeModel)}>
-                  {m || 'Mọi dòng xe'}
+                  {m === 'hybrid' ? 'Xe Hybrid' : m || 'Mọi dòng xe'}
                 </button>
               ))}
               <select

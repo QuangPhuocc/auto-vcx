@@ -1,5 +1,6 @@
 export const EV_MODELS = [
   { id: 'gas', name: 'Xe xăng' },
+  { id: 'hybrid', name: 'Xe Hybrid' },
   { id: 'VF2', name: 'VF2' },
   { id: 'VF3', name: 'VF3' },
   { id: 'Minio Green', name: 'Minio Green' },

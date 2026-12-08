@@ -18,6 +18,8 @@ import type { AgeBracket, User, InsuranceCompany, RateSubRule, RateRule, BankRef
 import { EV_MODELS, BANK_OPTIONS, COLOR_PRESETS, VEHICLE_OPTIONS, COMPANY_ORDER } from './constants';
 import RateEditor from './components/RateEditor';
 import { CompanyNotesEditor, QuoteNotes, InternalNotes, collectNotes, findBlockedModel } from './components/CompanyNotes';
+import { HYBRID, HYBRID_AS_EV, INCLUSIVE_BOUNDS, MAZDA_MIN_PREMIUM, isPureEV, programLines, programNotes, deductibleOverride, mazdaDiscount } from './utils/insurerPrograms';
+import type { ProgramLine } from './utils/insurerPrograms';
 import { getCompanyStyles, mapToDbCarType, formatCommissionValue, isSameCommission, getEditRateValue, formatCurrency } from './utils/formatters';
 
 export default function App() {
@@ -95,6 +97,7 @@ export default function App() {
   const [carType, setCarType] = useState('personal_under_9');
   const [evModel, setEvModel] = useState('gas');
   const [carModel, setCarModel] = useState('');
+  const [isMazda, setIsMazda] = useState(false); // PVI giảm phí riêng cho Mazda
   const [lookupText, setLookupText] = useState(''); // chữ gõ ở ô tra cứu nhanh, dùng để nhận ra dòng xe bị từ chối
   const [manufactureYear, setManufactureYear] = useState<number>(currentYear);
   const [carValueStr, setCarValueStr] = useState<string>('500000000');
@@ -1933,7 +1936,7 @@ export default function App() {
   // Core Quote Engine matching logic
   const quotes = useMemo(() => {
     if (ratesData.length === 0) return [];
-    const isEV = evModel !== 'gas';
+    const isEV = isPureEV(evModel);
     
     let ageBracket: AgeBracket = 0;
     if (age >= 3 && age < 6) ageBracket = 1;
@@ -1943,22 +1946,23 @@ export default function App() {
     else if (age >= 20) ageBracket = 5;
 
     // Evaluator helper returning full rate info
-    const getRateInfo = (comp: string, isEVCar = isEV, model = evModel) => {
+    const getRateInfo = (comp: string, isEVCar = isEV, model = evModel, value = carValue) => {
       // A model with its own per-year table is quoted from that table only: a year the
       // insurer did not list has no premium, never one borrowed from the general table.
       const yearTable = isEVCar ? ratesData.find(r =>
         r.companyId === comp && r.carType === carType && r.isEV && r.evModel === model &&
         r.rules.some(sr => sr.year)
       ) : undefined;
-      const isGeneral = (r: RateRule) =>
-        !r.rules.some(sr => sr.year) &&
-        (!isEVCar || !r.evModel || r.evModel === 'Mọi dòng xe' || r.evModel === model);
-      const match = yearTable
-        ??ratesData.find(r => r.companyId === comp && r.carType === carType && r.isEV === isEVCar && isGeneral(r))
-        ?? ratesData.find(r => r.companyId === comp && r.carType === dbCarType && r.isEV === isEVCar && isGeneral(r));
+      // A table made for this model wins over the table for every model.
+      const findTable = (type: string) => {
+        const tables = ratesData.filter(r => r.companyId === comp && r.carType === type && r.isEV === isEVCar && !r.rules.some(sr => sr.year));
+        if (!isEVCar) return tables[0];
+        return tables.find(r => r.evModel === model) ?? tables.find(r => !r.evModel || r.evModel === 'Mọi dòng xe');
+      };
+      const match = yearTable ?? findTable(carType) ?? findTable(dbCarType);
       if (!match) return null;
       const subRule = match.rules.find(sr =>
-        (!yearTable || sr.year === manufactureYear) &&(sr.maxVal === null || carValue < sr.maxVal)
+        (!yearTable || sr.year === manufactureYear) && (sr.maxVal === null || value < sr.maxVal || (value === sr.maxVal && INCLUSIVE_BOUNDS.includes(comp)))
       );
       if (!subRule) return null;
       
@@ -1974,18 +1978,30 @@ export default function App() {
       };
     };
 
-    return orderedCompanies.map(company => {
+    // A hybrid uses the insurer's own hybrid table, else the electric or petrol one.
+    const rateFor = (comp: string, value = carValue) => {
+      if (evModel !== HYBRID) return getRateInfo(comp, isEV, evModel, value);
+      const own = ratesData.some(r => r.companyId === comp && r.carType === carType && r.evModel === HYBRID)
+        ? getRateInfo(comp, true, HYBRID, value) : null;
+      if (own?.rate) return own;
+      return HYBRID_AS_EV.includes(comp) ? getRateInfo(comp, true, HYBRID, value) : getRateInfo(comp, false, 'gas', value);
+    };
+
+    const ctx = { carType, carValue, age, ageBracket, evModel };
+
+    const priceLine = (company: (typeof orderedCompanies)[number], program?: ProgramLine) => {
+      const lineId = program ? `${company.id}:${program.suffix}` : company.id;
       let rateValue = 0;
       let minPremium = 3_000_000;
       let deductible = 500_000;
-      let usedCompanyName = company.name;
+      const usedCompanyName = program ? `${company.name} – ${program.suffix}` : company.name;
       let lowerDeductibleFactor: number | null = null;
 
       const isUnlimitedCompany = ['BL', 'PVI', 'PJI', 'PJI_STAR'].includes(company.id);
       const isOverAgeLimit = !isUnlimitedCompany && age > 15;
 
       if (!isOverAgeLimit) {
-        const rateInfo = getRateInfo(company.id);
+        const rateInfo = rateFor(company.id);
         if (rateInfo) {
           rateValue = rateInfo.rate;
           lowerDeductibleFactor = rateInfo.lowerDeductibleFactor;
@@ -2001,10 +2017,8 @@ export default function App() {
             } else if (company.id === 'PJI' || company.id === 'PJI_STAR') minPremium = 4_500_000;
             else if (company.id === 'DBV') {
               if (age > 0) minPremium = 6_000_000;
-            } else if (company.id === 'PVI') {
-              if (carValue < 500_000_000) minPremium = 5_500_000;
-              else minPremium = 0;
-            } else if (company.id === 'PTI') minPremium = 6_500_000;
+            } else if (company.id === 'PVI') minPremium = 5_500_000;
+            else if (company.id === 'PTI') minPremium = 6_500_000;
             else if (company.id === 'BL') minPremium = 4_500_000;
             else if (company.id === 'BV') {
               if (isEV && dbCarType === 'personal' && age > 0) minPremium = 5_500_000;
@@ -2022,13 +2036,34 @@ export default function App() {
         }
       }
 
-      const activeDeductible = customDeductibles[company.id] !== undefined ? customDeductibles[company.id] : deductible;
+      deductible = deductibleOverride(company.id, ctx) ?? deductible;
+
+      const mazda = company.id === 'PVI' && isMazda && !isOverAgeLimit ? mazdaDiscount(ctx) : null;
+      if (mazda !== null) {
+        // The Mazda discount is taken from the list rate, which is the lowest value band.
+        const list = rateFor(company.id, 0);
+        rateValue = Number(((list?.rate ?? 0) * (1 - mazda)).toFixed(4));
+        minPremium = MAZDA_MIN_PREMIUM;
+      }
+
+      let flatPremium = 0;
+      if (program) {
+        deductible = program.deductible;
+        lowerDeductibleFactor = null;
+        minPremium = program.minPremium ?? 0;
+        flatPremium = program.flatPremium ?? 0;
+        // A flat package has no rate of its own: show what it works out to.
+        rateValue = flatPremium ? Number((flatPremium / carValue * 100).toFixed(2)) || 0 : program.rate ?? 0;
+      }
+
+      const activeDeductible = customDeductibles[lineId] !== undefined ? customDeductibles[lineId] : deductible;
       if (lowerDeductibleFactor && activeDeductible < deductible) {
         rateValue = Number((rateValue * lowerDeductibleFactor).toFixed(4));
       }
 
       if (!rateValue || rateValue === 0 || company.hasRates === false) {
         return {
+          lineId,
           company: { ...company, name: usedCompanyName },
           rate: 0,
           displayRate: '0',
@@ -2039,7 +2074,7 @@ export default function App() {
       }
 
       // Base premium calculation
-      let basePremium = (carValue * rateValue) / 100;
+      let basePremium = flatPremium || (carValue * rateValue) / 100;
       let isMinPremiumApplied = false;
 
       if (minPremium > 0 && basePremium < minPremium) {
@@ -2117,9 +2152,10 @@ export default function App() {
       }
 
       return {
+        lineId,
         company: { ...company, name: usedCompanyName },
         rate: rateValue,
-        displayRate: `${rateValue}`,
+        displayRate: flatPremium ? 'Trọn gói' : `${rateValue}`,
         basePremium,
         isMinPremiumApplied,
         minPremium,
@@ -2130,8 +2166,23 @@ export default function App() {
         discountedPremium,
         isAvailable: true
       };
+    };
+
+    return orderedCompanies.flatMap(company => {
+      const { lines, replacesBase } = company.hasRates === false || carValue <= 0
+        ? { lines: [] as ProgramLine[], replacesBase: false }
+        : programLines(company.id, ctx);
+      return [
+        ...(replacesBase ? [] : [priceLine(company)]),
+        ...lines.map(line => priceLine(company, line))
+      ];
     });
-  }, [carType, manufactureYear, carValue, age, evModel, profit, ratesData, commissionsData, orderedCompanies, currentUser, dbCarType, customDeductibles, selectedBank, bankReferralsData]);
+  }, [carType, isMazda, manufactureYear, carValue, age, evModel, profit, ratesData, commissionsData, orderedCompanies, currentUser, dbCarType, customDeductibles, selectedBank, bankReferralsData]);
+
+  // Tick "Xe Mazda" from the car name; the user can still change it by hand.
+  useEffect(() => {
+    setIsMazda(/mazda/i.test(`${carModel} ${lookupText}`));
+  }, [carModel, lookupText]);
 
   // Display filter / sorting quotes
   const displayQuotes = useMemo(() => {
@@ -2139,7 +2190,7 @@ export default function App() {
       && !findBlockedModel(q.company, [carModel, lookupText]));
 
     const getNumericPremium = (quote: any) => {
-      const customVal = customDiscountedPremiums[quote.company.id];
+      const customVal = customDiscountedPremiums[quote.lineId];
       if (customVal !== undefined && customVal !== null) return customVal;
       if (typeof quote.discountedPremium === 'number') {
         return Math.max(0, quote.discountedPremium);
@@ -2162,14 +2213,14 @@ export default function App() {
 
     if (sortBy === 'price_asc') {
       result = [...result].sort((a, b) => {
-        const valA = currentUser ? getNumericPremium(a) : (customBasePremiums[a.company.id] ?? a.basePremium);
-        const valB = currentUser ? getNumericPremium(b) : (customBasePremiums[b.company.id] ?? b.basePremium);
+        const valA = currentUser ? getNumericPremium(a) : (customBasePremiums[a.lineId] ?? a.basePremium);
+        const valB = currentUser ? getNumericPremium(b) : (customBasePremiums[b.lineId] ?? b.basePremium);
         return valA - valB;
       });
     } else if (sortBy === 'price_desc') {
       result = [...result].sort((a, b) => {
-        const valA = currentUser ? getNumericPremium(a) : (customBasePremiums[a.company.id] ?? a.basePremium);
-        const valB = currentUser ? getNumericPremium(b) : (customBasePremiums[b.company.id] ?? b.basePremium);
+        const valA = currentUser ? getNumericPremium(a) : (customBasePremiums[a.lineId] ?? a.basePremium);
+        const valB = currentUser ? getNumericPremium(b) : (customBasePremiums[b.lineId] ?? b.basePremium);
         if (valA === Infinity && valB === Infinity) return 0;
         if (valA === Infinity) return 1;
         if (valB === Infinity) return -1;
@@ -2187,8 +2238,12 @@ export default function App() {
       return model ? [{ companyName: q.company.name, text: `Không nhận bảo hiểm dòng xe ${model}.` }] : [];
     });
   const quotedCompanies = displayQuotes.filter(q => q.isAvailable).map(q => q.company);
-  const customerNotes = [...blockedLines, ...collectNotes(quotedCompanies, carType, false)];
-  const internalNotes = currentUser ? collectNotes(quotedCompanies, carType, true) : [];
+  const uniqueCompanies = quotedCompanies.filter((c, i) => quotedCompanies.findIndex(x => x.id === c.id) === i)
+    .map(c => orderedCompanies.find(o => o.id === c.id) ?? c);
+  const quoteAgeBracket = age < 3 ? 0 : age < 6 ? 1 : age < 10 ? 2 : age <= 15 ? 3 : age < 20 ? 4 : 5;
+  const autoNotes = programNotes(displayQuotes.filter(q => q.isAvailable), { carType, carValue, age, ageBracket: quoteAgeBracket, evModel });
+  const customerNotes = [...blockedLines, ...autoNotes.customer, ...collectNotes(uniqueCompanies, carType, false)];
+  const internalNotes = currentUser ? [...autoNotes.internal, ...collectNotes(uniqueCompanies, carType, true)] : [];
 
   // Title text for the quote results block
   const titleText = useMemo(() => {
@@ -2500,6 +2555,8 @@ export default function App() {
                   setProfit={setProfit}
                   evModel={evModel}
                   setEvModel={setEvModel}
+                  isMazda={isMazda}
+                  setIsMazda={setIsMazda}
                   showSeatCount={showSeatCount}
                   seatCount={seatCount}
                   setSeatCount={setSeatCount}
@@ -2715,6 +2772,10 @@ export default function App() {
                       <option key={opt.id} value={opt.id}>{opt.name}</option>
                     ))}
                   </select>
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer">
+                    <input type="checkbox" checked={isMazda} onChange={(e) => setIsMazda(e.target.checked)} />
+                    Xe Mazda (PVI giảm riêng)
+                  </label>
                 </div>
               </div>
             </>
@@ -2978,7 +3039,7 @@ export default function App() {
                                   {showRate && (
                                     <div className="flex justify-between items-end pb-3 border-b border-slate-100">
                                       <span className="text-slate-400 text-xs font-bold uppercase">Tỉ lệ phí</span>
-                                      <span className={`text-xl font-black ${compStyle.textClass}`} style={compStyle.textStyle}>{quote.displayRate}%</span>
+                                      <span className={`text-xl font-black ${compStyle.textClass}`} style={compStyle.textStyle}>{quote.displayRate}{quote.displayRate === 'Trọn gói' ? '' : '%'}</span>
                                     </div>
                                   )}
                                   {currentUser && showCommission && (
@@ -3027,10 +3088,10 @@ export default function App() {
                                           <span className="text-[10px] font-bold text-slate-400 uppercase w-14 shrink-0">Giá BH:</span>
                                           <input 
                                             type="text"
-                                            value={new Intl.NumberFormat('vi-VN').format(customBasePremiums[quote.company.id] ?? quote.basePremium)}
+                                            value={new Intl.NumberFormat('vi-VN').format(customBasePremiums[quote.lineId] ?? quote.basePremium)}
                                             onChange={(e) => {
                                               const rawVal = Number(e.target.value.replace(/\D/g, ''));
-                                              setCustomBasePremiums(prev => ({...prev, [quote.company.id]: rawVal}));
+                                              setCustomBasePremiums(prev => ({...prev, [quote.lineId]: rawVal}));
                                             }}
                                             className="w-full px-2 py-0.5 text-xs rounded border border-rose-300 bg-rose-50 font-bold outline-none"
                                           />
@@ -3042,15 +3103,15 @@ export default function App() {
                                           <input 
                                             type="text"
                                             value={
-                                              customDiscountedPremiums[quote.company.id] !== undefined
-                                                ? new Intl.NumberFormat('vi-VN').format(customDiscountedPremiums[quote.company.id])
+                                              customDiscountedPremiums[quote.lineId] !== undefined
+                                                ? new Intl.NumberFormat('vi-VN').format(customDiscountedPremiums[quote.lineId])
                                                 : (typeof quote.discountedPremium === 'string'
                                                     ? quote.discountedPremium
                                                     : new Intl.NumberFormat('vi-VN').format(Math.max(0, quote.discountedPremium)))
                                             }
                                             onChange={(e) => {
                                               const rawVal = Number(e.target.value.replace(/\D/g, ''));
-                                              setCustomDiscountedPremiums(prev => ({...prev, [quote.company.id]: rawVal}));
+                                              setCustomDiscountedPremiums(prev => ({...prev, [quote.lineId]: rawVal}));
                                             }}
                                             className="w-full px-2 py-0.5 text-xs rounded border border-rose-300 bg-rose-50 font-bold outline-none"
                                           />
@@ -3063,19 +3124,19 @@ export default function App() {
                                         <>
                                           {showBasePremium && (
                                             <div className="text-xs line-through text-slate-400 font-normal mb-1.5">
-                                              {formatCurrency(customBasePremiums[quote.company.id] ?? quote.basePremium)}
+                                              {formatCurrency(customBasePremiums[quote.lineId] ?? quote.basePremium)}
                                             </div>
                                           )}
                                           {showDiscountedPremium && (
                                             <div className="text-lg font-normal tracking-tight" style={compStyle.textStyle}>
-                                              {formatCurrency(customDiscountedPremiums[quote.company.id] ?? (typeof quote.discountedPremium === 'number' ? Math.max(0, quote.discountedPremium) : quote.discountedPremium))}
+                                              {formatCurrency(customDiscountedPremiums[quote.lineId] ?? (typeof quote.discountedPremium === 'number' ? Math.max(0, quote.discountedPremium) : quote.discountedPremium))}
                                             </div>
                                           )}
                                         </>
                                       ) : (
                                         showBasePremium && (
                                           <div className="text-lg font-normal tracking-tight" style={compStyle.textStyle}>
-                                            {formatCurrency(customBasePremiums[quote.company.id] ?? quote.basePremium)}
+                                            {formatCurrency(customBasePremiums[quote.lineId] ?? quote.basePremium)}
                                           </div>
                                         )
                                       )}
@@ -3152,9 +3213,9 @@ export default function App() {
                           )}
                           {displayQuotes.filter(q => q.isAvailable).map((quote, idx) => {
                             const compStyle = getCompanyStyles(quote.company);
-                            const baseVal = customBasePremiums[quote.company.id] ?? quote.basePremium;
-                            const deductibleVal = customDeductibles[quote.company.id] ?? quote.deductible;
-                            const discountVal = customDiscountedPremiums[quote.company.id] ?? (typeof quote.discountedPremium === 'number' ? Math.max(0, quote.discountedPremium) : quote.discountedPremium);
+                            const baseVal = customBasePremiums[quote.lineId] ?? quote.basePremium;
+                            const deductibleVal = customDeductibles[quote.lineId] ?? quote.deductible;
+                            const discountVal = customDiscountedPremiums[quote.lineId] ?? (typeof quote.discountedPremium === 'number' ? Math.max(0, quote.discountedPremium) : quote.discountedPremium);
 
                             return (
                               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
@@ -3166,7 +3227,7 @@ export default function App() {
                                 
                                 {showRate && (
                                   <td className="py-2 px-3 text-right whitespace-nowrap font-mono tabular-nums font-bold text-slate-800 text-sm">
-                                    {quote.displayRate}%
+                                    {quote.displayRate}{quote.displayRate === 'Trọn gói' ? '' : '%'}
                                   </td>
                                 )}
 
@@ -3178,7 +3239,7 @@ export default function App() {
                                         value={new Intl.NumberFormat('vi-VN').format(baseVal)}
                                         onChange={(e) => {
                                           const rawVal = Number(e.target.value.replace(/\D/g, ''));
-                                          setCustomBasePremiums(prev => ({...prev, [quote.company.id]: rawVal}));
+                                          setCustomBasePremiums(prev => ({...prev, [quote.lineId]: rawVal}));
                                         }}
                                         className="w-28 text-right px-2 py-0.5 rounded border border-rose-300 bg-rose-50 font-bold outline-none font-mono tabular-nums text-sm"
                                       />
@@ -3218,15 +3279,15 @@ export default function App() {
                                         <input 
                                           type="text"
                                           value={
-                                            customDiscountedPremiums[quote.company.id] !== undefined
-                                              ? new Intl.NumberFormat('vi-VN').format(customDiscountedPremiums[quote.company.id])
+                                            customDiscountedPremiums[quote.lineId] !== undefined
+                                              ? new Intl.NumberFormat('vi-VN').format(customDiscountedPremiums[quote.lineId])
                                               : (typeof quote.discountedPremium === 'string'
                                                   ? quote.discountedPremium
                                                   : new Intl.NumberFormat('vi-VN').format(Math.max(0, quote.discountedPremium)))
                                           }
                                           onChange={(e) => {
                                             const rawVal = Number(e.target.value.replace(/\D/g, ''));
-                                            setCustomDiscountedPremiums(prev => ({...prev, [quote.company.id]: rawVal}));
+                                            setCustomDiscountedPremiums(prev => ({...prev, [quote.lineId]: rawVal}));
                                           }}
                                           className="w-28 text-right px-2 py-0.5 rounded border border-rose-300 bg-rose-50 font-bold outline-none font-mono tabular-nums text-sm"
                                         />
@@ -3250,7 +3311,7 @@ export default function App() {
                                         value={new Intl.NumberFormat('vi-VN').format(deductibleVal)}
                                         onChange={(e) => {
                                           const rawVal = Number(e.target.value.replace(/\D/g, ''));
-                                          setCustomDeductibles(prev => ({...prev, [quote.company.id]: rawVal}));
+                                          setCustomDeductibles(prev => ({...prev, [quote.lineId]: rawVal}));
                                         }}
                                         className="w-24 text-right px-2 py-0.5 rounded border border-rose-300 bg-rose-50 font-bold outline-none font-mono tabular-nums text-sm"
                                       />
@@ -3409,9 +3470,9 @@ export default function App() {
                           )}
                           {displayQuotes.filter(q => q.isAvailable).map((quote, idx) => {
                             const compStyle = getCompanyStyles(quote.company);
-                            const baseVal = customBasePremiums[quote.company.id] ?? quote.basePremium;
-                            const deductibleVal = customDeductibles[quote.company.id] ?? quote.deductible;
-                            const discountVal = customDiscountedPremiums[quote.company.id] ?? (typeof quote.discountedPremium === 'number' ? Math.max(0, quote.discountedPremium) : quote.discountedPremium);
+                            const baseVal = customBasePremiums[quote.lineId] ?? quote.basePremium;
+                            const deductibleVal = customDeductibles[quote.lineId] ?? quote.deductible;
+                            const discountVal = customDiscountedPremiums[quote.lineId] ?? (typeof quote.discountedPremium === 'number' ? Math.max(0, quote.discountedPremium) : quote.discountedPremium);
 
                             return (
                               <tr key={idx} className="hover:bg-slate-50/50 transition-colors border-b border-slate-100">
