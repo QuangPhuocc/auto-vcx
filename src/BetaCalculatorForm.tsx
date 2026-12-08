@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Search, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
+import { detectEvModel } from './utils/detectEvModel';
 
 interface Brand {
   slug: string;
@@ -142,6 +143,9 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
 
       const { parsed, estimate } = data;
 
+      // Chọn lại mỗi lần tra, tránh giữ loại động cơ của xe trước
+      setEvModel(detectEvModel(text));
+
       if (parsed) {
         if (parsed.model) {
           setCarModel(parsed.model.name);
@@ -169,11 +173,8 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
         if (estimate.availableTrims) {
           setAvailableTrims(estimate.availableTrims);
         }
-        if (estimate.selectedTrimSlug) {
-          setSelectedTrimSlug(estimate.selectedTrimSlug);
-        } else if (estimate.matchedTrim) {
-          setSelectedTrimSlug(estimate.matchedTrim.slug);
-        }
+        // Luôn đặt lại để không giữ bản xe của lần tra trước
+        setSelectedTrimSlug(estimate.selectedTrimSlug || estimate.matchedTrim?.slug || '');
         if (triggerNotification) {
           triggerNotification('success', `Đã lấy giá Bonbanh: ${new Intl.NumberFormat('vi-VN').format(estimate.suggestedValue)} VNĐ`);
         }
@@ -208,6 +209,9 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
       if (selectedModelSlug) queryParams.set('modelSlug', selectedModelSlug);
       if (catalogYear) queryParams.set('year', catalogYear.toString());
       if (activeTrimSlug) queryParams.set('trimSlug', activeTrimSlug);
+
+      const pickedModel = currentModels.find(m => m.slug === selectedModelSlug);
+      if (pickedModel) setEvModel(detectEvModel(`${currentBrand.name} ${pickedModel.name}`));
 
       const res = await fetch(`/api/bonbanh/estimate?${queryParams.toString()}`);
       const data = await res.json();
@@ -373,7 +377,7 @@ export const BetaCalculatorForm: React.FC<BetaCalculatorFormProps> = ({
               <button
                 type="button"
                 disabled={isLoading}
-                onClick={handleCatalogLookup}
+                onClick={() => handleCatalogLookup()}
                 className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
               >
                 {isLoading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
