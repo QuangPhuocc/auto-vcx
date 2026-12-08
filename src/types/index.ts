@@ -35,6 +35,8 @@ export interface RateSubRule {
   rates: number[];
   minPremium?: number | null;
   deductible?: number | null;
+  year?: number | null; // bảng riêng của một dòng xe: phí theo đúng năm sản xuất
+  lowerDeductibleFactor?: number | null; // nhân vào tỉ lệ khi chọn khấu trừ thấp hơn mức chuẩn
 }
 
 export interface RateRule {

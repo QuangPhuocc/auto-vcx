@@ -1,5 +1,6 @@
 export const EV_MODELS = [
   { id: 'gas', name: 'Xe xăng' },
+  { id: 'VF2', name: 'VF2' },
   { id: 'VF3', name: 'VF3' },
   { id: 'Minio Green', name: 'Minio Green' },
   { id: 'Herio Green', name: 'Herio Green' },
@@ -12,6 +13,8 @@ export const EV_MODELS = [
   { id: 'VFe34', name: 'VFe34' },
   { id: 'MPV7', name: 'MPV7' },
   { id: 'Limo Green', name: 'Limo Green' },
+  { id: 'VF Wild', name: 'VF Wild' },
+  { id: 'EC Van', name: 'EC Van' },
   { id: 'other', name: 'Xe điện khác' }
 ];
 
@@ -87,7 +90,8 @@ export const VEHICLE_OPTIONS = [
   { id: 'personal_under_9', name: 'Xe chở người không kinh doanh dưới 9 chỗ', group: 'A. XE CHỞ NGƯỜI' },
   { id: 'personal_over_9', name: 'Xe chở người không kinh doanh từ 9 chỗ trở lên', group: 'A. XE CHỞ NGƯỜI' },
   { id: 'training', name: 'Xe tập lái', group: 'A. XE CHỞ NGƯỜI' },
-  { id: 'bus', name: 'Xe bus', group: 'A. XE CHỞ NGƯỜI' },
+  { id: 'bus', name: 'Xe bus nội tỉnh', group: 'A. XE CHỞ NGƯỜI' },
+  { id: 'bus_interprovincial', name: 'Xe bus liên tỉnh', group: 'A. XE CHỞ NGƯỜI' },
   { id: 'internal', name: 'Xe hoạt động nội bộ cảng / KCN / sân bay', group: 'A. XE CHỞ NGƯỜI' },
   { id: 'grab', name: 'Xe kinh doanh công nghệ (Grab, Be, FastGo, Xanh SM...)', group: 'A. XE CHỞ NGƯỜI' },
   { id: 'taxi', name: 'Taxi truyền thống', group: 'A. XE CHỞ NGƯỜI' },

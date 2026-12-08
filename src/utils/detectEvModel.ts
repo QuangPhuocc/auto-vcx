@@ -6,6 +6,9 @@ const PATTERNS: [RegExp, string][] = [
   [/limo[- ]?green/, 'Limo Green'],
   [/\bmpv[- ]?7\b/, 'MPV7'],
   [/\b(vf[- ]?)?e[- ]?34\b/, 'VFe34'],
+  [/\bvf[- ]?2\b/, 'VF2'],
+  [/\bvf[- ]?wild\b/, 'VF Wild'],
+  [/\bec[- ]?van\b/, 'EC Van'],
   [/\bvf[- ]?3\b/, 'VF3'],
   [/\bvf[- ]?5\b/, 'VF5'],
   [/\bvf[- ]?6\b/, 'VF6'],
@@ -13,7 +16,7 @@ const PATTERNS: [RegExp, string][] = [
   [/\bvf[- ]?8\b/, 'VF8'],
   [/\bvf[- ]?9\b/, 'VF9'],
   // Xe điện không có biểu phí riêng
-  [/\b(vf[- ]?2|vf[- ]?wild|ec[- ]?van|lac hong|ev|xe dien|thuan dien|wuling|taycan|eq[abes]|atto|dolphin)\b/, 'other'],
+  [/\b(lac hong|ev|xe dien|thuan dien|wuling|taycan|eq[abes]|atto|dolphin)\b/, 'other'],
 ];
 
 export const detectEvModel = (text: string): string => {

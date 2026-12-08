@@ -1403,7 +1403,8 @@ export default function App() {
 
     const headers = [
       "HÃNG", "Động cơ", "Dòng xe", "Mã Loại xe", "Loại xe / Nghiệp vụ", "Giá trị xe (triệu)", 
-      "< 3 năm", "3 - 6 năm", "6 - 10 năm", "10 - 15 năm", "15 - 20 năm", "> 20 năm", "Phí tối thiểu", "Mức khấu trừ"
+      "< 3 năm", "3 - 6 năm", "6 - 10 năm", "10 - 15 năm", "15 - 20 năm", "> 20 năm", "Phí tối thiểu", "Mức khấu trừ",
+      "Năm sản xuất", "Hệ số khi giảm khấu trừ"
     ];
 
     const getVehicleCode = (vehicleId: string): string => {
@@ -1478,7 +1479,9 @@ export default function App() {
                   subRule.rates[4] ?? 0,
                   subRule.rates[5] ?? 0,
                   subRule.minPremium !== undefined && subRule.minPremium !== null ? subRule.minPremium : 0,
-                  subRule.deductible !== undefined && subRule.deductible !== null ? subRule.deductible : 0
+                  subRule.deductible !== undefined && subRule.deductible !== null ? subRule.deductible : 0,
+                  subRule.year ?? '',
+                  subRule.lowerDeductibleFactor ?? ''
                 ]);
               });
             });
@@ -1626,21 +1629,21 @@ export default function App() {
             );
             const companyIdVal = matchedComp ? matchedComp.id : rawCompanyVal;
 
-            // Match vehicle ID from tempVehicles by its code index or name
+            // Match by name first: codes are list positions and move when a vehicle type is added
             let vehicle = null;
-            if (codeVal) {
+            if (vehicleNameText) {
+              vehicle = tempVehicles.find(v => 
+                v.name.toLowerCase().replace(/\s+/g, '') === vehicleNameText.toLowerCase().replace(/\s+/g, '') ||
+                v.id.toLowerCase() === vehicleNameText.toLowerCase()
+              );
+            }
+
+            if (!vehicle && codeVal) {
               const matchNum = codeVal.replace(/\D/g, '');
               const idx = parseInt(matchNum, 10) - 1;
               if (!isNaN(idx) && idx >= 0 && idx < tempVehicles.length) {
                 vehicle = tempVehicles[idx];
               }
-            }
-
-            if (!vehicle && vehicleNameText) {
-              vehicle = tempVehicles.find(v => 
-                v.name.toLowerCase().replace(/\s+/g, '') === vehicleNameText.toLowerCase().replace(/\s+/g, '') ||
-                v.id.toLowerCase() === vehicleNameText.toLowerCase()
-              );
             }
 
             // Auto-create vehicle if not found in vehiclesList
@@ -1746,7 +1749,12 @@ export default function App() {
             const minPremiumVal = parseNumeric(isNewFormat ? row[12] : row[11]);
             const deductibleVal = parseNumeric(isNewFormat ? row[13] : row[12]);
 
+            const yearVal = isNewFormat ? parseNumeric(row[14]) : 0;
+            const factorVal = isNewFormat ? parseRateValue(row[15]) : 0;
+
             parsedRows.push({
+              year: yearVal,
+              lowerDeductibleFactor: factorVal,
               carType: carTypeVal,
               companyId: companyIdVal,
               isEV: isEVVal,
@@ -1784,14 +1792,17 @@ export default function App() {
           }
           grouped[key].rules.push({
             maxVal: item.maxVal,
-            rates: item.rates,
+            rates: item.year ? [item.rates[0]] : item.rates,
             minPremium: item.minPremium,
-            deductible: item.deductible
+            deductible: item.deductible,
+            ...(item.year ? { year: item.year } : {}),
+            ...(item.lowerDeductibleFactor ? { lowerDeductibleFactor: item.lowerDeductibleFactor } : {})
           });
         });
 
         const newRates: RateRule[] = Object.values(grouped).map(group => {
           group.rules.sort((a: any, b: any) => {
+            if ((a.year || 0) !== (b.year || 0)) return (b.year || 0) - (a.year || 0);
             if (a.maxVal === null) return 1;
             if (b.maxVal === null) return -1;
             return a.maxVal - b.maxVal;
@@ -1933,22 +1944,21 @@ export default function App() {
 
     // Evaluator helper returning full rate info
     const getRateInfo = (comp: string, isEVCar = isEV, model = evModel) => {
-      let match = ratesData.find(r => 
-        r.companyId === comp && 
-        r.carType === carType && 
-        r.isEV === isEVCar && 
-        (!isEVCar || !r.evModel || r.evModel === 'Mọi dòng xe' || r.evModel === model)
-      );
-      if (!match) {
-        match = ratesData.find(r => 
-          r.companyId === comp && 
-          r.carType === dbCarType && 
-          r.isEV === isEVCar && 
-          (!isEVCar || !r.evModel || r.evModel === 'Mọi dòng xe' || r.evModel === model)
-        );
-      }
+      // A table of this exact model with this manufacture year wins over the general table.
+      const yearMatch = isEVCar ? ratesData.find(r =>
+        r.companyId === comp && r.carType === carType && r.isEV && r.evModel === model &&
+        r.rules.some(sr => sr.year === manufactureYear)
+      ) : undefined;
+      const isGeneral = (r: RateRule) =>
+        !r.rules.some(sr => sr.year) &&
+        (!isEVCar || !r.evModel || r.evModel === 'Mọi dòng xe' || r.evModel === model);
+      const match = yearMatch
+        ?? ratesData.find(r => r.companyId === comp && r.carType === carType && r.isEV === isEVCar && isGeneral(r))
+        ?? ratesData.find(r => r.companyId === comp && r.carType === dbCarType && r.isEV === isEVCar && isGeneral(r));
       if (!match) return null;
-      const subRule = match.rules.find(sr => sr.maxVal === null || carValue < sr.maxVal);
+      const subRule = match.rules.find(sr =>
+        (!yearMatch || sr.year === manufactureYear) && (sr.maxVal === null || carValue < sr.maxVal)
+      );
       if (!subRule) return null;
       
       const ratesArray = subRule.rates || [];
@@ -1959,7 +1969,8 @@ export default function App() {
       return {
         rate: rateVal,
         minPremium: subRule.minPremium ?? null,
-        deductible: subRule.deductible ?? null
+        deductible: subRule.deductible ?? null,
+        lowerDeductibleFactor: subRule.lowerDeductibleFactor ?? null
       };
     };
 
@@ -1968,6 +1979,7 @@ export default function App() {
       let minPremium = 3_000_000;
       let deductible = 500_000;
       let usedCompanyName = company.name;
+      let lowerDeductibleFactor: number | null = null;
 
       const isUnlimitedCompany = ['BL', 'PVI', 'PJI', 'PJI_STAR'].includes(company.id);
       const isOverAgeLimit = !isUnlimitedCompany && age > 15;
@@ -1976,6 +1988,7 @@ export default function App() {
         const rateInfo = getRateInfo(company.id);
         if (rateInfo) {
           rateValue = rateInfo.rate;
+          lowerDeductibleFactor = rateInfo.lowerDeductibleFactor;
           
           if (rateInfo.minPremium !== undefined && rateInfo.minPremium !== null) {
             minPremium = rateInfo.minPremium;
@@ -2010,6 +2023,9 @@ export default function App() {
       }
 
       const activeDeductible = customDeductibles[company.id] !== undefined ? customDeductibles[company.id] : deductible;
+      if (lowerDeductibleFactor && activeDeductible < deductible) {
+        rateValue = Number((rateValue * lowerDeductibleFactor).toFixed(4));
+      }
 
       if (!rateValue || rateValue === 0 || company.hasRates === false) {
         return {

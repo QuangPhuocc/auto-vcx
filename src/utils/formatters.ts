@@ -32,7 +32,7 @@ export const mapToDbCarType = (type: string): string => {
   if (['personal_under_9', 'personal_over_9', 'demo_car'].includes(type)) return 'personal';
   if (['grab'].includes(type)) return 'grab';
   if (['taxi'].includes(type)) return 'taxi';
-  if (['bus', 'self_drive', 'commercial_under_9', 'commercial_over_9', 'commercial_interprovincial'].includes(type)) return 'commercial_passenger';
+  if (['bus', 'bus_interprovincial', 'self_drive', 'commercial_under_9', 'commercial_over_9', 'commercial_interprovincial'].includes(type)) return 'commercial_passenger';
   if (['training'].includes(type)) return 'training';
   if (['internal'].includes(type)) return 'internal';
   if (['money_car', 'truck_fuel', 'specialized_ambulance', 'specialized_fire', 'specialized_ladder', 'specialized_sanitation', 'specialized_sweeper', 'specialized_concrete', 'specialized_drill', 'specialized_tanker', 'specialized_other'].includes(type)) return 'specialized';

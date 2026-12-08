@@ -1530,6 +1530,7 @@ app.post('/api/sync/rates/preview', async (req, res) => {
       { id: 'personal_over_9', dbType: 'personal', pjicoSource: 'personal', pjicoStarSource: 'personal' },
       { id: 'training', dbType: 'training', pjicoSource: 'training', pjicoStarSource: null },
       { id: 'bus', dbType: 'commercial_passenger', pjicoSource: 'commercial_passenger', pjicoStarSource: 'commercial_passenger' },
+      { id: 'bus_interprovincial', dbType: 'commercial_passenger', pjicoSource: 'commercial_passenger', pjicoStarSource: 'commercial_passenger' },
       { id: 'internal', dbType: 'internal', pjicoSource: 'internal', pjicoStarSource: null },
       { id: 'grab', dbType: 'grab', pjicoSource: 'grab', pjicoStarSource: 'grab' },
       { id: 'taxi', dbType: 'taxi', pjicoSource: 'taxi', pjicoStarSource: null },
@@ -1672,7 +1673,7 @@ app.post('/api/sync/rates/preview', async (req, res) => {
           { maxVal: 500000000, rates: [1.8, 0, 0, 0] },
           { maxVal: null, rates: [1.35, 0, 0, 0] }
         ];
-      } else if (['bus', 'commercial_under_9', 'commercial_over_9', 'commercial_interprovincial', 'self_drive'].includes(cat.id)) {
+      } else if (['bus', 'bus_interprovincial', 'commercial_under_9', 'commercial_over_9', 'commercial_interprovincial', 'self_drive'].includes(cat.id)) {
         const existing = currentRates.find(r => r.companyId === 'BL' && r.carType === 'commercial_passenger' && r.isEV);
         blEvRules = existing ? existing.rules : [
           { maxVal: 500000000, rates: [2.5, 0, 0, 0] },

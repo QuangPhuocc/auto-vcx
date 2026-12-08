@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Copy, Link2, Plus, Search, Trash2 } from 'lucide-react';
 import type { InsuranceCompany, RateRule, RateSubRule } from '../types';
+import { EV_MODELS } from '../constants';
 
 interface Vehicle {
   id: string;
@@ -40,7 +41,9 @@ const signature = (records: RateRule[]) =>
             return tidy(Number(v));
           }),
           s.minPremium || 0,
-          s.deductible || 0
+          s.deductible || 0,
+          s.year || 0,
+          s.lowerDeductibleFactor || 0
         ])
       ])
   );
@@ -178,6 +181,8 @@ export default function RateEditor({
   const activeModel = models.includes(model) ? model : (models.includes('') ? '' : models[0] ?? '');
   const record = records.find(r => modelKey(r.evModel) === activeModel);
   const bands = record?.rules.length ? record.rules : [emptyBand()];
+  const byYear = bands.some(b => b.year);
+  const addableModels = EV_MODELS.filter(m => m.id !== 'gas' && m.id !== 'other' && !models.includes(m.id));
 
   const sameTableIds = vehicles
     .filter(v => v.id !== selected.id && tableNumbers.has(v.id) && tableNumbers.get(v.id) === tableNumbers.get(selected.id))
@@ -214,6 +219,31 @@ export default function RateEditor({
   const patchBand = (index: number, patch: Partial<RateSubRule>) =>
     save(bands.map((b, i) => (i === index ? { ...b, ...patch } : b)));
 
+  const addYear = () => {
+    const years = bands.map(b => b.year ?? 0);
+    const oldest = bands.reduce((a, b) => ((b.year ?? 0) < (a.year ?? 0) ? b : a));
+    save([...bands, { ...oldest, rates: [...oldest.rates], year: Math.min(...years) - 1 }]);
+  };
+
+  // A new per-model table starts with the current year and no rate, so nothing changes until filled in.
+  const addModelTable = (id: string) => {
+    if (!id) return;
+    onChange(prev => [...prev, {
+      id: `${selected.id}_${companyId}_ev_${id}`,
+      carType: selected.id,
+      companyId,
+      isEV: true,
+      evModel: id,
+      rules: [{ maxVal: null, rates: [0], minPremium: null, deductible: null, year: new Date().getFullYear() }]
+    }]);
+    setModel(id);
+  };
+
+  const removeModelTable = () => {
+    if (!window.confirm(`Xoá bảng phí riêng của ${activeModel}?`)) return;
+    onChange(prev => prev.filter(r => r !== record));
+  };
+
   const addBand = () => {
     const limits = bands.map(b => b.maxVal).filter((v): v is number => v !== null);
     const nextLimit = limits.length ? Math.max(...limits) + 200e6 : 500e6;
@@ -222,11 +252,13 @@ export default function RateEditor({
   };
 
   const warnings: string[] = [];
-  const limitKeys = bands.map(b => b.maxVal);
-  if (!limitKeys.includes(null)) {
+  const limitKeys = bands.map(b => (byYear ? `${b.year}|${b.maxVal}` : b.maxVal));
+  if (byYear) {
+    if (new Set(limitKeys).size !== limitKeys.length) warnings.push('Có năm sản xuất bị trùng: app chỉ tính theo dòng đầu tiên.');
+  } else if (!limitKeys.includes(null)) {
     warnings.push('Chưa có khoảng "trở lên": xe có giá trị cao hơn ngưỡng cuối sẽ không ra phí.');
   }
-  if (new Set(limitKeys).size !== limitKeys.length) {
+  if (!byYear && new Set(limitKeys).size !== limitKeys.length) {
     warnings.push('Có nhiều dòng trùng khoảng giá trị: app chỉ tính theo dòng đầu tiên, các dòng sau không được dùng.');
   }
 
@@ -368,13 +400,22 @@ export default function RateEditor({
             </label>
           )}
 
-          {isEV && models.length > 1 && (
-            <div className="flex flex-wrap gap-1.5">
-              {models.map(m => (
+          {isEV && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {models.length > 1 && models.map(m => (
                 <button key={m} type="button" onClick={() => setModel(m)} className={chip(m === activeModel)}>
                   {m || 'Mọi dòng xe'}
                 </button>
               ))}
+              <select
+                value=""
+                aria-label="Thêm phí riêng cho dòng xe"
+                onChange={e => addModelTable(e.target.value)}
+                className="rounded-lg border border-dashed border-slate-300 bg-white px-2 py-1.5 text-xs font-bold text-slate-500 outline-none"
+              >
+                <option value="">+ Phí riêng theo dòng xe</option>
+                {addableModels.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
             </div>
           )}
 
@@ -384,6 +425,82 @@ export default function RateEditor({
             </p>
           ))}
 
+          {byYear ? (
+            <>
+              <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-500 text-[11px] font-bold border-b border-slate-200">
+                      <th className="p-2 text-left">Năm sản xuất</th>
+                      <th className="p-2 text-center text-blue-700">Tỉ lệ phí (%)</th>
+                      <th className="p-2 text-center">Phí tối thiểu (đ)</th>
+                      <th className="p-2 text-center">Khấu trừ (đ)</th>
+                      <th className="p-2 text-center" title="Nhân vào tỉ lệ khi khách chọn khấu trừ thấp hơn mức chuẩn">Hệ số giảm khấu trừ</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bands.map((band, index) => (
+                      <tr key={`${selected.id}-${activeModel}-${index}`} className="border-b border-slate-100 last:border-0">
+                        <td className="p-2 font-black text-slate-700">{band.year}</td>
+                        <td className="p-0.5">
+                          <div style={heat(Number(band.rates[0] ?? 0))} className="rounded-lg border border-slate-200 focus-within:ring-2 focus-within:ring-blue-500">
+                            <NumberCell
+                              label={`Tỉ lệ năm ${band.year}`}
+                              value={Number(band.rates[0]) || null}
+                              placeholder="–"
+                              format={formatPercent}
+                              parse={parsePercent}
+                              onCommit={v => patchBand(index, { rates: [v ?? 0] })}
+                              className="w-full min-w-[4rem] bg-transparent py-2 text-center text-sm font-bold text-slate-800 outline-none"
+                            />
+                          </div>
+                        </td>
+                        {(['minPremium', 'deductible', 'lowerDeductibleFactor'] as const).map(field => (
+                          <td key={field} className="p-0.5 text-center">
+                            <NumberCell
+                              label={`${field} năm ${band.year}`}
+                              value={band[field] ?? null}
+                              placeholder={field === 'lowerDeductibleFactor' ? '–' : 'mặc định'}
+                              format={field === 'lowerDeductibleFactor' ? formatPercent : formatMoney}
+                              parse={field === 'lowerDeductibleFactor' ? parsePercent : parseMoney}
+                              onCommit={v => patchBand(index, { [field]: v })}
+                              className="w-24 rounded-lg border border-slate-200 py-2 text-center font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </td>
+                        ))}
+                        <td className="p-1 text-center">
+                          {bands.length > 1 && (
+                            <button type="button" title="Xoá năm này" onClick={() => save(bands.filter((_, i) => i !== index))} className="p-1 text-slate-300 hover:text-red-600">
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Bảng riêng của {activeModel}. Năm sản xuất không có trong bảng thì app tính theo phí "Mọi dòng xe".
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={addYear} className={`${chip(false)} flex items-center gap-1.5`}>
+                  <Plus size={13} /> Thêm năm cũ hơn
+                </button>
+                <button type="button" onClick={() => save([{ ...bands[0], rates: [...bands[0].rates], year: Math.max(...bands.map(b => b.year ?? 0)) + 1 }, ...bands])} className={`${chip(false)} flex items-center gap-1.5`}>
+                  <Plus size={13} /> Thêm năm mới hơn
+                </button>
+                <button type="button" onClick={() => setCopyOpen(o => !o)} className={`${chip(copyOpen)} flex items-center gap-1.5`}>
+                  <Copy size={13} /> Chép bảng này sang loại xe khác
+                </button>
+                <button type="button" onClick={removeModelTable} className={`${chip(false)} flex items-center gap-1.5`}>
+                  <Trash2 size={13} /> Xoá bảng riêng
+                </button>
+              </div>
+            </>
+          ) : (
+          <>
           <div className="overflow-x-auto rounded-2xl border border-slate-200">
             <table className="w-full border-collapse text-xs">
               <thead>
@@ -474,6 +591,8 @@ export default function RateEditor({
               <Copy size={13} /> Chép bảng này sang loại xe khác
             </button>
           </div>
+          </>
+          )}
 
           {copyOpen && (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 space-y-3">

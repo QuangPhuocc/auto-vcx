@@ -134,7 +134,8 @@ export const DEFAULT_VEHICLES: VehicleType[] = [
   { id: 'personal_under_9', name: 'Xe chở người không kinh doanh dưới 9 chỗ', group: 'A. XE CHỞ NGƯỜI', dbCarType: 'personal' },
   { id: 'personal_over_9', name: 'Xe chở người không kinh doanh từ 9 chỗ trở lên', group: 'A. XE CHỞ NGƯỜI', dbCarType: 'personal' },
   { id: 'training', name: 'Xe tập lái', group: 'A. XE CHỞ NGƯỜI', dbCarType: 'training' },
-  { id: 'bus', name: 'Xe bus', group: 'A. XE CHỞ NGƯỜI', dbCarType: 'commercial_passenger' },
+  { id: 'bus', name: 'Xe bus nội tỉnh', group: 'A. XE CHỞ NGƯỜI', dbCarType: 'commercial_passenger' },
+  { id: 'bus_interprovincial', name: 'Xe bus liên tỉnh', group: 'A. XE CHỞ NGƯỜI', dbCarType: 'commercial_passenger' },
   { id: 'internal', name: 'Xe hoạt động nội bộ cảng / KCN / sân bay', group: 'A. XE CHỞ NGƯỜI', dbCarType: 'internal' },
   { id: 'grab', name: 'Xe kinh doanh công nghệ (Grab, Be, FastGo, Xanh SM...)', group: 'A. XE CHỞ NGƯỜI', dbCarType: 'grab' },
   { id: 'taxi', name: 'Taxi truyền thống', group: 'A. XE CHỞ NGƯỜI', dbCarType: 'taxi' },
@@ -286,6 +287,8 @@ class SqlJsDatabase {
     };
   }
 }
+
+let busTypeChecked = false;
 
 export const getSqliteDb = (): SqlJsDatabase => {
   if (!sqliteDb) {
@@ -512,7 +515,43 @@ export const getSqliteDb = (): SqlJsDatabase => {
       console.log('--- FRESH DATABASE INITIALIZATION COMPLETED ---');
     }
   }
+  if (!busTypeChecked) {
+    busTypeChecked = true;
+    splitBusType(sqliteDb);
+  }
   return sqliteDb;
+};
+
+// "Xe bus" was split into intra- and inter-province types. The new type starts as a copy of
+// the old one (rates and commissions), so nobody's price changes until a rate sheet says so.
+const splitBusType = (db: SqlJsDatabase) => {
+  const vehicles = db.prepare('SELECT * FROM vehicles').all() as any[];
+  if (!vehicles.some(v => v.id === 'bus' && v.name === 'Xe bus')) return;
+  const NEW_ID = 'bus_interprovincial';
+  const rename = (id: string) => id.replace(/(^|_)bus(?=_|$)/, `$1${NEW_ID}`);
+
+  db.transaction(() => {
+    const ordered = vehicles
+      .filter(v => v.id !== NEW_ID)
+      .flatMap(v => v.id === 'bus'
+        ? [{ ...v, name: 'Xe bus nội tỉnh' }, { ...v, id: NEW_ID, name: 'Xe bus liên tỉnh' }]
+        : [v]);
+    db.prepare('DELETE FROM vehicles').run();
+    const insert = db.prepare('INSERT INTO vehicles (id, name, [group], dbCarType) VALUES (?, ?, ?, ?)');
+    for (const v of ordered) insert.run(v.id, v.name, v.group, v.dbCarType);
+
+    for (const table of ['rates', 'commissions', 'userCommissions']) {
+      const rows = db.prepare(`SELECT * FROM ${table} WHERE carType IN ('bus', 'bus_ev')`).all() as any[];
+      for (const row of rows) {
+        const copy = { ...row, id: rename(row.id), carType: rename(row.carType) };
+        if (copy.id === row.id) copy.id = `${NEW_ID}_${row.id}`;
+        const columns = Object.keys(copy);
+        db.prepare(`INSERT OR IGNORE INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+          .run(...columns.map(c => copy[c]));
+      }
+    }
+  })();
+  console.log('--- Split "Xe bus" into intra-province and inter-province ---');
 };
 
 export const readDb = (): DbSchema => {
