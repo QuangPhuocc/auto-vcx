@@ -1944,20 +1944,21 @@ export default function App() {
 
     // Evaluator helper returning full rate info
     const getRateInfo = (comp: string, isEVCar = isEV, model = evModel) => {
-      // A table of this exact model with this manufacture year wins over the general table.
-      const yearMatch = isEVCar ? ratesData.find(r =>
+      // A model with its own per-year table is quoted from that table only: a year the
+      // insurer did not list has no premium, never one borrowed from the general table.
+      const yearTable = isEVCar ? ratesData.find(r =>
         r.companyId === comp && r.carType === carType && r.isEV && r.evModel === model &&
-        r.rules.some(sr => sr.year === manufactureYear)
+        r.rules.some(sr => sr.year)
       ) : undefined;
       const isGeneral = (r: RateRule) =>
         !r.rules.some(sr => sr.year) &&
         (!isEVCar || !r.evModel || r.evModel === 'Mọi dòng xe' || r.evModel === model);
-      const match = yearMatch
-        ?? ratesData.find(r => r.companyId === comp && r.carType === carType && r.isEV === isEVCar && isGeneral(r))
+      const match = yearTable
+        ??ratesData.find(r => r.companyId === comp && r.carType === carType && r.isEV === isEVCar && isGeneral(r))
         ?? ratesData.find(r => r.companyId === comp && r.carType === dbCarType && r.isEV === isEVCar && isGeneral(r));
       if (!match) return null;
       const subRule = match.rules.find(sr =>
-        (!yearMatch || sr.year === manufactureYear) && (sr.maxVal === null || carValue < sr.maxVal)
+        (!yearTable || sr.year === manufactureYear) &&(sr.maxVal === null || carValue < sr.maxVal)
       );
       if (!subRule) return null;
       

@@ -482,7 +482,7 @@ export default function RateEditor({
                 </table>
               </div>
               <p className="text-[11px] text-slate-500">
-                Bảng riêng của {activeModel}. Năm sản xuất không có trong bảng thì app tính theo phí "Mọi dòng xe".
+                Bảng riêng của {activeModel}. Năm sản xuất không có trong bảng thì không có phí khi báo giá.
               </p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={addYear} className={`${chip(false)} flex items-center gap-1.5`}>
