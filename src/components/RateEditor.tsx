@@ -37,7 +37,7 @@ const signature = (records: RateRule[]) =>
         r.rules.map(s => [
           s.maxVal,
           AGE_LABELS.map((_, i) => {
-            const v = s.rates[i] ?? s.rates[s.rates.length - 1] ?? 0;
+            const v = s.rates[i] ?? 0;
             return tidy(Number(v));
           }),
           s.minPremium || 0,
@@ -51,15 +51,10 @@ const signature = (records: RateRule[]) =>
 const sortBands = (bands: RateSubRule[]) =>
   [...bands].sort((a, b) => (a.maxVal ?? Infinity) - (b.maxVal ?? Infinity));
 
-// Index 4 and 5 may be absent: the quote engine then reuses the last stored rate.
+// Index 4 and 5 may be absent: the quote engine then has no premium for that age.
 const setAgeRate = (rates: number[], index: number, value: number | null): number[] => {
   const next = [...rates];
-  if (value === null && index >= 4) {
-    if (index === next.length - 1) return next.slice(0, index);
-    if (index < next.length) next[index] = next[index - 1] ?? 0;
-    return next;
-  }
-  while (next.length < index) next.push(next[next.length - 1] ?? 0);
+  while (next.length < index) next.push(0);
   next[index] = value ?? 0;
   return next;
 };
@@ -531,14 +526,13 @@ export default function RateEditor({
                     </td>
                     {AGE_LABELS.map((label, age) => {
                       const stored = band.rates[age];
-                      const inherited = stored === undefined ? Number(band.rates[band.rates.length - 1] ?? 0) : null;
                       return (
                         <td key={label} className="p-0.5">
                           <div style={heat(Number(stored ?? 0))} className="rounded-lg border border-slate-200 focus-within:ring-2 focus-within:ring-blue-500">
                             <NumberCell
                               label={`Tỉ lệ ${label}`}
                               value={stored === undefined || Number(stored) === 0 ? null : Number(stored)}
-                              placeholder={inherited ? formatPercent(inherited) : '–'}
+                              placeholder="–"
                               format={formatPercent}
                               parse={parsePercent}
                               onCommit={v => patchBand(index, { rates: setAgeRate(band.rates, age, v) })}
@@ -580,7 +574,7 @@ export default function RateEditor({
           </div>
 
           <p className="text-[11px] text-slate-500">
-            Màu càng ấm là tỉ lệ càng cao. Số mờ in nghiêng: ô chưa nhập, app dùng theo cột trước. Gõ được cả dấu phẩy lẫn dấu chấm.
+            Màu càng ấm là tỉ lệ càng cao. Ô trống: không có phí khi báo giá. Gõ được cả dấu phẩy lẫn dấu chấm.
           </p>
 
           <div className="flex flex-wrap gap-2">

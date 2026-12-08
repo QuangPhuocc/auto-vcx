@@ -1938,8 +1938,8 @@ export default function App() {
     let ageBracket: AgeBracket = 0;
     if (age >= 3 && age < 6) ageBracket = 1;
     else if (age >= 6 && age < 10) ageBracket = 2;
-    else if (age >= 10 && age < 15) ageBracket = 3;
-    else if (age >= 15 && age < 20) ageBracket = 4;
+    else if (age >= 10 && age <= 15) ageBracket = 3;
+    else if (age > 15 && age < 20) ageBracket = 4;
     else if (age >= 20) ageBracket = 5;
 
     // Evaluator helper returning full rate info
@@ -1963,9 +1963,8 @@ export default function App() {
       if (!subRule) return null;
       
       const ratesArray = subRule.rates || [];
-      const rateVal = ratesArray[ageBracket] !== undefined && ratesArray[ageBracket] !== null
-        ? ratesArray[ageBracket]
-        : (ratesArray[ratesArray.length - 1] ?? 0);
+      // A per-year table holds one rate; otherwise an age column left empty has no premium.
+      const rateVal = ratesArray[yearTable ? 0 : ageBracket] ?? 0;
 
       return {
         rate: rateVal,
@@ -3144,6 +3143,13 @@ export default function App() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-sm font-medium text-slate-700">
+                          {!displayQuotes.some(q => q.isAvailable) && (
+                            <tr>
+                              <td colSpan={totalColumns} className="py-4 px-3 text-center text-sm text-slate-500">
+                                Chưa có hãng nào có phí cho xe này.
+                              </td>
+                            </tr>
+                          )}
                           {displayQuotes.filter(q => q.isAvailable).map((quote, idx) => {
                             const compStyle = getCompanyStyles(quote.company);
                             const baseVal = customBasePremiums[quote.company.id] ?? quote.basePremium;
@@ -3394,6 +3400,13 @@ export default function App() {
                           </tr>
 
                           {/* Data Rows */}
+                          {!displayQuotes.some(q => q.isAvailable) && (
+                            <tr>
+                              <td colSpan={showDiscount ? 4 : 3} className="py-4 px-3 text-center text-sm text-slate-500">
+                                Chưa có hãng nào có phí cho xe này.
+                              </td>
+                            </tr>
+                          )}
                           {displayQuotes.filter(q => q.isAvailable).map((quote, idx) => {
                             const compStyle = getCompanyStyles(quote.company);
                             const baseVal = customBasePremiums[quote.company.id] ?? quote.basePremium;
