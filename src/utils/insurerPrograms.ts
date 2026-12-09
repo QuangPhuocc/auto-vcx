@@ -129,9 +129,6 @@ export const programNotes = (quoted: QuotedLine[], ctx: QuoteContext): { custome
     add(internal, pti, 'biểu phí chia theo mốc 3 / 8 / 15 tấn, app chia mốc 10 tấn. Xe dưới 3 tấn (6–10 năm là 1,2%) và xe từ 15 tấn (10–15 năm là 1,75%) cần đối chiếu lại.');
   }
 
-  const pvi = find('PVI');
-  if (pvi) add(internal, pvi, 'hạn chế khai thác tại TP Thái Nguyên và toàn tỉnh Khánh Hòa.');
-
   const bv = quoted.find(q => q.company.id === 'BV');
   if (bv && ctx.evModel !== 'gas' && ctx.age < 6) {
     add(internal, bv, 'phí VinFast / Hybrid theo công văn Bảo Việt SG, chỉ áp dụng khu vực TP.HCM (gồm Vũng Tàu, Bình Dương).');
