@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { initDb, readDb, writeDb, logAction, User, RateRule, CommissionRule, UserCommissionOverride, InsuranceCompany, VehicleType, BankReferral } from './db';
+import { initDb, readDb, writeDb, logAction, applyCommissionDefaultsOnce, User, RateRule, CommissionRule, UserCommissionOverride, InsuranceCompany, VehicleType, BankReferral } from './db';
 import { seedData } from './seed';
 import * as XLSX from 'xlsx';
 import bcrypt from 'bcryptjs';
@@ -150,7 +150,8 @@ app.post('/api/auth/login', loginLimiter, (req, res) => {
       username: user.username,
       role: user.role,
       name: user.name,
-      parentId: user.parentId
+      parentId: user.parentId,
+      commissionReady: user.role === 'master' || user.commissionReady !== false
     }
   });
 });
@@ -167,7 +168,8 @@ app.get('/api/auth/me', (req, res) => {
     name: user.name,
     phone: user.phone || '',
     password: user.passwordHash,
-    parentId: user.parentId
+    parentId: user.parentId,
+    commissionReady: user.role === 'master' || user.commissionReady !== false
   });
 });
 
@@ -348,7 +350,8 @@ app.post('/api/users', (req, res) => {
     name,
     phone: phone || '',
     parentId: resolvedParentId,
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    commissionReady: false // phải tự nhập hoa hồng mới được xem giá
   };
 
   db.users.push(newUser);
@@ -463,7 +466,8 @@ app.post('/api/users/batch', (req, res) => {
       role: normalizedRole,
       name: name.trim(),
       parentId: parentId,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      commissionReady: false // phải tự nhập hoa hồng mới được xem giá
     };
 
     createdUsers.push(newUser);
@@ -841,37 +845,34 @@ const formatCommissionForClient = (rules: Array<{ maxVal: number | null, rate: n
   return rules;
 };
 
+// Hoa hồng hiệu lực của một tài khoản. Tài khoản mới (chưa tự nhập) = 0 toàn bộ,
+// không bao giờ lộ mức mặc định hay mức của người khác.
+const buildCommissionsFor = (db: ReturnType<typeof readDb>, user: User) => {
+  const result: Record<string, Record<string, any>> = {};
+  const notReady = user.role !== 'master' && user.commissionReady === false;
+  const overrides = db.userCommissions.filter(uc => uc.userId === user.id);
+  db.commissions.forEach(c => {
+    if (!result[c.carType]) result[c.carType] = {};
+    if (notReady) { result[c.carType][c.companyId] = 0; return; }
+    const override = overrides.find(uc => uc.carType === c.carType && uc.companyId === c.companyId);
+    if (override) {
+      result[c.carType][c.companyId] = override.rules && override.rules.length > 0
+        ? formatCommissionForClient(override.rules)
+        : (override.rate ?? 0);
+    } else {
+      result[c.carType][c.companyId] = formatCommissionForClient(c.rules);
+    }
+  });
+  return result;
+};
+
 // Get commissions for current user context
 app.get('/api/commissions', (req, res) => {
   const currentUser = getAuthUser(req);
   if (!currentUser) return res.status(401).json({ message: 'Không được cấp quyền' });
 
   const db = readDb();
-
-  // Return override commissions for a user, or default if none
-  const getCommissionsForUser = (userId: string) => {
-    const overrides = db.userCommissions.filter(uc => uc.userId === userId);
-
-    const result: Record<string, Record<string, any>> = {};
-    db.commissions.forEach(c => {
-      if (!result[c.carType]) result[c.carType] = {};
-      
-      const override = overrides.find(uc => uc.carType === c.carType && uc.companyId === c.companyId);
-      if (override) {
-        if (override.rules && override.rules.length > 0) {
-          result[c.carType][c.companyId] = formatCommissionForClient(override.rules);
-        } else {
-          result[c.carType][c.companyId] = override.rate ?? 0.15;
-        }
-      } else {
-        result[c.carType][c.companyId] = formatCommissionForClient(c.rules);
-      }
-    });
-
-    return result;
-  };
-
-  res.json(getCommissionsForUser(currentUser.id));
+  res.json(buildCommissionsFor(db, currentUser));
 });
 
 // Get override commissions for lower-level accounts (restricted to self or direct child for non-master)
@@ -885,38 +886,12 @@ app.get('/api/commissions/user/:userId', (req, res) => {
   const targetUser = db.users.find(u => u.id === userId);
   if (!targetUser) return res.status(404).json({ message: 'Không tìm thấy người dùng' });
 
-  // Verification: non-master can only see self or direct child (1 level below)
-  const isSelf = currentUser.id === userId;
-  const isDirectChild = targetUser.parentId === currentUser.id;
-
-  if (currentUser.role !== 'master' && !isSelf && !isDirectChild) {
-    return res.status(403).json({ message: 'Không có quyền truy cập dữ liệu người dùng này' });
+  // Hoa hồng là riêng tư: chỉ chính chủ (hoặc MASTER) mới xem được, cấp trên trực tiếp cũng không.
+  if (currentUser.role !== 'master' && currentUser.id !== userId) {
+    return res.status(403).json({ message: 'Không có quyền xem hoa hồng của tài khoản khác' });
   }
 
-  // Return the complete commission rules mapped to values for the selected user
-  const getCommissionsForUser = (uid: string) => {
-    const overrides = db.userCommissions.filter(uc => uc.userId === uid);
-
-    const result: Record<string, Record<string, any>> = {};
-    db.commissions.forEach(c => {
-      if (!result[c.carType]) result[c.carType] = {};
-      
-      const override = overrides.find(uc => uc.carType === c.carType && uc.companyId === c.companyId);
-      if (override) {
-        if (override.rules && override.rules.length > 0) {
-          result[c.carType][c.companyId] = formatCommissionForClient(override.rules);
-        } else {
-          result[c.carType][c.companyId] = override.rate ?? 0.15;
-        }
-      } else {
-        result[c.carType][c.companyId] = formatCommissionForClient(c.rules);
-      }
-    });
-
-    return result;
-  };
-
-  res.json(getCommissionsForUser(userId));
+  res.json(buildCommissionsFor(db, targetUser));
 });
 
 // Get Audit Logs
@@ -946,7 +921,12 @@ app.get('/api/logs', (req, res) => {
   };
   
   const visibleUserIds = [currentUser.id, ...getDescendantIds(currentUser.id)];
-  const filteredLogs = db.logs.filter(l => visibleUserIds.includes(l.userId));
+  // Không lộ giá trị hoa hồng cũ/mới của tài khoản cấp dưới trong nhật ký
+  const filteredLogs = db.logs
+    .filter(l => visibleUserIds.includes(l.userId))
+    .map(l => (l.action === 'UPDATE_COMMISSIONS' && l.userId !== currentUser.id)
+      ? { ...l, oldValue: undefined, newValue: undefined }
+      : l);
   res.json(filteredLogs);
 });
 
@@ -961,8 +941,8 @@ app.put('/api/commissions/user/:userId', (req, res) => {
 
   // 1. Sửa hoa hồng của BẢN THÂN
   if (userId === currentUser.id) {
-    if (currentUser.role === 'user') {
-      return res.status(403).json({ message: 'User không được phép sửa đổi hoa hồng của bản thân' });
+    if (!Array.isArray(overrides)) {
+      return res.status(400).json({ message: 'Dữ liệu hoa hồng không hợp lệ' });
     }
 
     if (currentUser.role === 'master') {
@@ -990,7 +970,14 @@ app.put('/api/commissions/user/:userId', (req, res) => {
       logAction(currentUser.id, currentUser.username, 'UPDATE_COMMISSIONS', `Master cập nhật hoa hồng mặc định hệ thống (bản thân)`, oldValue, newValue);
       return res.json({ message: 'Cập nhật hoa hồng mặc định thành công' });
     } else {
-      // ADMIN, CLIENT sửa hoa hồng overrides của chính họ (db.userCommissions)
+      // ADMIN, CLIENT, USER tự nhập hoa hồng của chính mình (db.userCommissions)
+      const hasPositive = overrides.some((o: { rate: any }) =>
+        Array.isArray(o.rate) ? o.rate.some((r: any) => Number(r?.rate) > 0) : Number(o.rate) > 0);
+      if (!hasPositive) {
+        return res.status(400).json({ message: 'Vui lòng nhập hoa hồng của bạn (ít nhất một hãng lớn hơn 0%)' });
+      }
+      const selfRecord = db.users.find(u => u.id === currentUser.id);
+      if (selfRecord) selfRecord.commissionReady = true;
       const oldValue = JSON.parse(JSON.stringify(db.userCommissions.filter(uc => uc.userId === currentUser.id)));
       overrides.forEach((o: { carType: string, companyId: string, rate: any }) => {
         const existingIndex = db.userCommissions.findIndex(uc => uc.userId === currentUser.id && uc.carType === o.carType && uc.companyId === o.companyId);
@@ -1024,63 +1011,8 @@ app.put('/api/commissions/user/:userId', (req, res) => {
     }
   }
 
-  // 2. Sửa hoa hồng của TÀI KHOẢN KHÁC (Admin sửa Client, Client sửa User)
-  const targetUser = db.users.find(u => u.id === userId);
-  if (!targetUser) return res.status(404).json({ message: 'Không tìm thấy người dùng' });
-
-  if (currentUser.role === 'master') {
-    return res.status(403).json({ message: 'Master không được phép điều chỉnh hoa hồng của tài khoản khác' });
-  }
-
-  if (currentUser.role === 'user') {
-    return res.status(403).json({ message: 'User không được phép sửa đổi hoa hồng của tài khoản khác' });
-  }
-
-  // Admin chỉ sửa Client, Client chỉ sửa User
-  if (currentUser.role === 'admin' && targetUser.role !== 'client') {
-    return res.status(403).json({ message: 'Admin chỉ được phép điều chỉnh hoa hồng cho Client' });
-  }
-  if (currentUser.role === 'client' && targetUser.role !== 'user') {
-    return res.status(403).json({ message: 'Client chỉ được phép điều chỉnh hoa hồng cho User' });
-  }
-
-  const isDirectChild = targetUser.parentId === currentUser.id;
-  if (!isDirectChild) {
-    return res.status(403).json({ message: 'Bạn chỉ được phép điều chỉnh hoa hồng cho cấp dưới trực tiếp' });
-  }
-
-  // Apply overrides
-  const oldValue = JSON.parse(JSON.stringify(db.userCommissions.filter(uc => uc.userId === userId)));
-  overrides.forEach((o: { carType: string, companyId: string, rate: any }) => {
-    const existingIndex = db.userCommissions.findIndex(uc => uc.userId === userId && uc.carType === o.carType && uc.companyId === o.companyId);
-    if (existingIndex !== -1) {
-      if (Array.isArray(o.rate)) {
-        db.userCommissions[existingIndex].rules = o.rate;
-        delete db.userCommissions[existingIndex].rate;
-      } else {
-        db.userCommissions[existingIndex].rate = o.rate;
-        delete db.userCommissions[existingIndex].rules;
-      }
-    } else {
-      const newOverride: any = {
-        id: Math.random().toString(36).substring(2, 9),
-        userId,
-        carType: o.carType,
-        companyId: o.companyId
-      };
-      if (Array.isArray(o.rate)) {
-        newOverride.rules = o.rate;
-      } else {
-        newOverride.rate = o.rate;
-      }
-      db.userCommissions.push(newOverride);
-    }
-  });
-
-  writeDb(db);
-  const newValue = JSON.parse(JSON.stringify(db.userCommissions.filter(uc => uc.userId === userId)));
-  logAction(currentUser.id, currentUser.username, 'UPDATE_COMMISSIONS', `Cập nhật hoa hồng cho cấp dưới trực tiếp: ${targetUser.username}`, oldValue, newValue);
-  res.json({ message: 'Cập nhật hoa hồng thành công' });
+  // 2. Hoa hồng là riêng tư: không ai (kể cả cấp trên trực tiếp, MASTER) được sửa hộ tài khoản khác
+  return res.status(403).json({ message: 'Mỗi tài khoản tự nhập hoa hồng của chính mình, không được sửa hộ tài khoản khác' });
 });
 
 // ==========================================
@@ -2417,6 +2349,7 @@ if (fs.existsSync(distPath)) {
 
 initDb().then(() => {
   seedData();
+  applyCommissionDefaultsOnce();
   app.listen(PORT, () => {
     console.log(`Server is running on port ${PORT}`);
   });

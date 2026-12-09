@@ -11,6 +11,7 @@ export interface User {
   createdAt?: string;
   password?: string; // Visible only to master
   status?: string;
+  commissionReady?: boolean; // false: chưa tự nhập hoa hồng -> chưa được xem giá
 }
 
 export interface CompanyNote {

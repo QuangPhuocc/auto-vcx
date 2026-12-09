@@ -20,6 +20,7 @@ import RateEditor from './components/RateEditor';
 import { CompanyNotesEditor, QuoteNotes, InternalNotes, collectNotes, findBlockedModel } from './components/CompanyNotes';
 import { HYBRID, HYBRID_AS_EV, INCLUSIVE_BOUNDS, MAZDA_MIN_PREMIUM, isPureEV, programLines, programNotes, deductibleOverride, mazdaDiscount } from './utils/insurerPrograms';
 import type { ProgramLine } from './utils/insurerPrograms';
+import { COMMISSION_FORM_ROWS, readFormValues, applyFormValues, parsePercentCell } from '../server/commissionForm';
 import { getCompanyStyles, mapToDbCarType, formatCommissionValue, isSameCommission, getEditRateValue, formatCurrency } from './utils/formatters';
 
 export default function App() {
@@ -368,181 +369,40 @@ export default function App() {
 
   // Commission File Upload Handlers
   const downloadCommExcelTemplate = () => {
-    const getSingleRate = (val: any): string => {
-      if (val === undefined || val === null) return '15.0';
-      if (typeof val === 'number') return (val * 100).toFixed(1);
-      if (Array.isArray(val) && val.length > 0) {
-        const standard = val.find(r => r.maxVal === null) || val[0];
-        return (standard.rate * 100).toFixed(1);
-      }
-      return '15.0';
-    };
-
-    const getRuleRate = (val: any, targetMaxVal: number | null): string => {
-      if (val === undefined || val === null) return '15.0';
-      if (typeof val === 'number') return (val * 100).toFixed(1);
-      if (Array.isArray(val)) {
-        const match = val.find(r => r.maxVal === targetMaxVal);
-        if (match) return (match.rate * 100).toFixed(1);
-        if (targetMaxVal !== null) {
-          const closest = val.find(r => r.maxVal !== null) || val[0];
-          return (closest.rate * 100).toFixed(1);
-        } else {
-          const fallback = val.find(r => r.maxVal === null) || val[val.length - 1] || val[0];
-          return (fallback.rate * 100).toFixed(1);
+    const current = readFormValues(customCommsGrid, vehiclesList.map(v => v.id));
+    const header = ['STT', 'HÃNG BẢO HIỂM', 'CHI TIẾT', 'HOA HỒNG (%)', 'Mã (không sửa)'];
+    const data: any[][] = [['HOA HỒNG VCX 2026 - nhập tỷ lệ % vào cột HOA HỒNG (%)'], header];
+    const merges: XLSX.Range[] = [];
+    let stt = 0;
+    let groupStart = -1;
+    let lastCompany = '';
+    COMMISSION_FORM_ROWS.forEach((row, i) => {
+      const first = row.companyName !== lastCompany;
+      if (first) {
+        if (groupStart >= 0 && data.length - 1 > groupStart) {
+          merges.push({ s: { r: groupStart, c: 0 }, e: { r: data.length - 1, c: 0 } });
+          merges.push({ s: { r: groupStart, c: 1 }, e: { r: data.length - 1, c: 1 } });
         }
+        groupStart = data.length;
+        stt += 1;
+        lastCompany = row.companyName;
       }
-      return '15.0';
-    };
+      const pct = Math.round((current[row.key] ?? 0) * 10000) / 100;
+      data.push([first ? stt : '', first ? row.companyName : '', row.detail, pct, row.key]);
+      if (i === COMMISSION_FORM_ROWS.length - 1 && data.length - 1 > groupStart) {
+        merges.push({ s: { r: groupStart, c: 0 }, e: { r: data.length - 1, c: 0 } });
+        merges.push({ s: { r: groupStart, c: 1 }, e: { r: data.length - 1, c: 1 } });
+      }
+    });
 
-    const headers = [
-      ["STT", "HÃNG BẢO HIỂM", "CHI TIẾT", "HOA HỒNG (%)"]
-    ];
-
-    const templateRows = [
-      { stt: 1, companyName: 'BẢO MINH', companyId: 'BM', detail: 'Tất cả loại xe và GTX', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['BM'];
-        return getSingleRate(val);
-      }},
-      { stt: 2, companyName: 'TASCO', companyId: 'TAS', detail: 'Tất cả loại xe và GTX', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['TAS'];
-        return getSingleRate(val);
-      }},
-      { stt: 3, companyName: 'DBV NAM BÌNH DƯƠNG', companyId: 'DBV', detail: 'Loại xe Kinh doanh đến 9 chỗ', resolver: () => {
-        const val = customCommsGrid['commercial_under_9']?.['DBV'];
-        return getSingleRate(val);
-      }},
-      { stt: '', companyName: '', companyId: 'DBV', detail: 'Loại xe Taxi truyền thống', resolver: () => {
-        const val = customCommsGrid['taxi']?.['DBV'];
-        return getSingleRate(val);
-      }},
-      { stt: '', companyName: '', companyId: 'DBV', detail: 'Tất cả các loại xe còn lại', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['DBV'];
-        return getSingleRate(val);
-      }},
-      { stt: 4, companyName: 'BẢO LONG', companyId: 'BL', detail: 'Tất cả loại xe và GTX', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['BL'];
-        return getSingleRate(val);
-      }},
-      { stt: 5, companyName: 'LIBERTY', companyId: 'LB', detail: 'Tất cả loại xe và GTX', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['LB'];
-        return getSingleRate(val);
-      }},
-      { stt: 6, companyName: 'PJICO', companyId: 'PJI', detail: 'GTX DƯỚI 700TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PJI'];
-        return getRuleRate(val, 700000000);
-      }},
-      { stt: '', companyName: '', companyId: 'PJI', detail: 'GTX TRÊN 700TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PJI'];
-        return getRuleRate(val, null);
-      }},
-      { stt: 7, companyName: 'PJICO*', companyId: 'PJI_STAR', detail: 'GTX DƯỚI 600TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PJI_STAR'];
-        return getRuleRate(val, 600000000);
-      }},
-      { stt: '', companyName: '', companyId: 'PJI_STAR', detail: 'GTX TỪ 600TR - 800TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PJI_STAR'];
-        return getRuleRate(val, 800000000);
-      }},
-      { stt: '', companyName: '', companyId: 'PJI_STAR', detail: 'GTX TRÊN 800TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PJI_STAR'];
-        return getRuleRate(val, null);
-      }},
-      { stt: 8, companyName: 'PVI DẦU KHÍ', companyId: 'PVI', detail: 'GTX DƯỚI 500TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PVI'];
-        return getRuleRate(val, 500000000);
-      }},
-      { stt: '', companyName: '', companyId: 'PVI', detail: 'GTX TỪ 500-700TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PVI'];
-        return getRuleRate(val, 700000000);
-      }},
-      { stt: '', companyName: '', companyId: 'PVI', detail: 'GTX TỪ 701- 1 tỷ', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PVI'];
-        return getRuleRate(val, 1000000000);
-      }},
-      { stt: '', companyName: '', companyId: 'PVI', detail: 'GTX TRÊN 1 TỶ', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PVI'];
-        return getRuleRate(val, null);
-      }},
-      { stt: 9, companyName: 'MIC BSG', companyId: 'MIC', detail: 'GTX DƯỚI 700TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['MIC'];
-        return getRuleRate(val, 700000000);
-      }},
-      { stt: '', companyName: '', companyId: 'MIC', detail: 'GTX TRÊN 700TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['MIC'];
-        return getRuleRate(val, null);
-      }},
-      { stt: '', companyName: '', companyId: 'MIC', detail: 'LOẠI XE ĐIỆN KHÔNG KINH DOANH - GTX DƯỚI 700TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9_ev']?.['MIC'];
-        return getRuleRate(val, 700000000);
-      }},
-      { stt: '', companyName: '', companyId: 'MIC', detail: 'LOẠI XE ĐIỆN KHÔNG KINH DOANH - GTX TRÊN 700TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9_ev']?.['MIC'];
-        return getRuleRate(val, null);
-      }},
-      { stt: 10, companyName: 'PTI THỐNG NHẤT', companyId: 'PTI', detail: 'GTX DƯỚI 800TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PTI'];
-        return getRuleRate(val, 800000000);
-      }},
-      { stt: '', companyName: '', companyId: 'PTI', detail: 'GTX TỪ 800TR', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['PTI'];
-        return getRuleRate(val, null);
-      }},
-      { stt: 11, companyName: 'VASS', companyId: 'VS', detail: 'Tất cả loại xe và GTX', resolver: () => {
-        const val = customCommsGrid['personal_under_9']?.['VS'];
-        return getSingleRate(val);
-      }},
-      // Bảo Việt (BV) if in database
-      ...(orderedCompanies.some(c => c.id === 'BV') ? [{
-        stt: 12, companyName: 'BẢO VIỆT', companyId: 'BV', detail: 'Tất cả loại xe và GTX', resolver: () => {
-          const val = customCommsGrid['personal_under_9']?.['BV'];
-          return getSingleRate(val);
-        }
-      }] : [])
-    ];
-
-    const data = [...headers, ...templateRows.map(row => [row.stt, row.companyName, row.detail, row.resolver()])];
     const ws = XLSX.utils.aoa_to_sheet(data);
-    
-    // Auto column widths
-    ws['!cols'] = [
-      { wch: 8 },  // STT
-      { wch: 28 }, // HÃNG BẢO HIỂM
-      { wch: 48 }, // CHI TIẾT
-      { wch: 18 }  // HOA HỒNG (%)
-    ];
-
-    // Merging company cells matching the image layout
-    ws['!merges'] = [
-      // DBV NAM BÌÝNH DƯƠNG: rows index 3 to 5
-      { s: { r: 3, c: 0 }, e: { r: 5, c: 0 } },
-      { s: { r: 3, c: 1 }, e: { r: 5, c: 1 } },
-      
-      // PJICO: rows index 8 to 9
-      { s: { r: 8, c: 0 }, e: { r: 9, c: 0 } },
-      { s: { r: 8, c: 1 }, e: { r: 9, c: 1 } },
-      
-      // PJICO*: rows index 10 to 12
-      { s: { r: 10, c: 0 }, e: { r: 12, c: 0 } },
-      { s: { r: 10, c: 1 }, e: { r: 12, c: 1 } },
-      
-      // PVI DẦU KHÍ: rows index 13 to 16
-      { s: { r: 13, c: 0 }, e: { r: 16, c: 0 } },
-      { s: { r: 13, c: 1 }, e: { r: 16, c: 1 } },
-      
-      // MIC BSG: rows index 17 to 20
-      { s: { r: 17, c: 0 }, e: { r: 20, c: 0 } },
-      { s: { r: 17, c: 1 }, e: { r: 20, c: 1 } },
-      
-      // PTI THỐNG NHẤT: rows index 21 to 22
-      { s: { r: 21, c: 0 }, e: { r: 22, c: 0 } },
-      { s: { r: 21, c: 1 }, e: { r: 22, c: 1 } }
-    ];
+    ws['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 58 }, { wch: 16 }, { wch: 12, hidden: true }];
+    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }, ...merges.filter(m => m.e.r > m.s.r)];
 
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "BieuPhiHoaHong");
-    XLSX.writeFile(wb, "VCX_Mau_Bieu_Phi_Hoa_Hong.xlsx");
-    triggerNotification('success', 'Đã tải xuống file Excel mẫu hoa hồng thành công!');
+    XLSX.utils.book_append_sheet(wb, ws, 'HoaHongVCX');
+    XLSX.writeFile(wb, 'VCX_Bieu_Mau_Hoa_Hong.xlsx');
+    triggerNotification('success', 'Đã tải file Excel hoa hồng. Nhập % vào cột HOA HỒNG rồi tải lên lại.');
   };
 
   const downloadBankReferralsTemplate = () => {
@@ -585,214 +445,42 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
-        const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: 'binary' });
-        const wsName = wb.SheetNames[0];
-        const ws = wb.Sheets[wsName];
-        
-        const rows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1 });
+        const wb = XLSX.read(evt.target?.result, { type: 'binary' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, raw: true });
         if (rows.length <= 1) {
           triggerNotification('error', 'File Excel trống hoặc không đúng cấu trúc mẫu!');
           return;
         }
 
-        const COMPANY_NAME_TO_ID: Record<string, string> = {
-          'BẢO MINH': 'BM', 'BAO MINH': 'BM',
-          'TASCO': 'TAS',
-          'DBV NAM BÌNH DƯƠNG': 'DBV', 'DBV': 'DBV', 'DBV HÀNG KHÔNG': 'DBV', 'DBV HANG KHONG': 'DBV',
-          'BẢO LONG': 'BL', 'BAO LONG': 'BL',
-          'LIBERTY': 'LB',
-          'PJICO': 'PJI',
-          'PJICO*': 'PJI_STAR', 'PJICO STAR': 'PJI_STAR',
-          'PVI DẦU KHÍ': 'PVI', 'PVI DAU KHI': 'PVI', 'PVI': 'PVI',
-          'MIC BSG': 'MIC', 'MIC': 'MIC', 'MIC QUÂN ĐỘI': 'MIC', 'MIC QUAN DOI': 'MIC',
-          'PTI THỐNG NHẤT': 'PTI', 'PTI THONG NHAT': 'PTI', 'PTI': 'PTI', 'PTI BƯU ĐIỆN': 'PTI', 'PTI BUU DIEN': 'PTI',
-          'VASS': 'VS',
-          'BẢO VIỆT': 'BV', 'BAO VIET': 'BV'
-        };
-
-        const newGrid: Record<string, Record<string, any>> = JSON.parse(JSON.stringify(customCommsGrid));
-        
-        // Group parsed rows by company ID
-        const rawRatesByCompany: Record<string, Array<{ detail: string, rate: number }>> = {};
-        
-        let activeCompanyName = '';
-        const dataRows = rows.slice(1);
-        
-        dataRows.forEach(row => {
-          if (!row || row.length < 3) return;
-          
-          let companyName = row[1]?.toString().trim();
-          if (companyName) {
-            activeCompanyName = companyName;
-          } else {
-            companyName = activeCompanyName;
-          }
-          
-          const companyId = COMPANY_NAME_TO_ID[companyName.toUpperCase()];
-          if (!companyId) return;
-
-          const detail = row[2]?.toString().trim() || '';
-          const rawVal = row[3];
-          if (rawVal === undefined || rawVal === '') return;
-
-          // Parse rate value e.g. 15% -> 0.15, or 15 -> 0.15
-          let numVal = parseFloat(rawVal.toString().replace('%', '').replace(',', '.').trim());
-          if (isNaN(numVal)) return;
-
-          // Scale down percentage values
-          const rate = numVal > 1 ? numVal / 100 : numVal;
-
-          if (!rawRatesByCompany[companyId]) {
-            rawRatesByCompany[companyId] = [];
-          }
-          rawRatesByCompany[companyId].push({ detail, rate });
+        // Cột E (ẩn) chứa mã dòng của biểu mẫu; nhận dạng theo mã để không phụ thuộc vào chữ trên file.
+        const known = new Set(COMMISSION_FORM_ROWS.map(r => r.key));
+        const values: Record<string, number> = readFormValues(customCommsGrid, vehiclesList.map(v => v.id));
+        let matched = 0;
+        let invalid = 0;
+        rows.slice(1).forEach(row => {
+          const key = row?.[4]?.toString().trim();
+          if (!key || !known.has(key)) return;
+          const raw = row[3];
+          if (raw === undefined || raw === null || raw === '') return;
+          const rate = parsePercentCell(raw);
+          if (rate === null) { invalid++; return; }
+          values[key] = rate;
+          matched++;
         });
 
-        // Apply rules mapping
-        Object.entries(rawRatesByCompany).forEach(([companyId, details]) => {
-          if (['BM', 'TAS', 'BL', 'LB', 'VS', 'BV'].includes(companyId)) {
-            // Flat rate for all categories
-            const match = details[0];
-            if (match) {
-              vehiclesList.forEach(v => {
-                if (!newGrid[v.id]) newGrid[v.id] = {};
-                newGrid[v.id][companyId] = match.rate;
-              });
-              // EVs
-              ['personal_under_9_ev', 'personal_over_9_ev'].forEach(evId => {
-                if (!newGrid[evId]) newGrid[evId] = {};
-                newGrid[evId][companyId] = match.rate;
-              });
-            }
-          } 
-          else if (companyId === 'DBV') {
-            const grabOrCommUnder9 = details.find(d => d.detail.includes('đến 9 chỗ'))?.rate ?? 0.15;
-            const taxi = details.find(d => d.detail.includes('Taxi'))?.rate ?? 0.15;
-            const others = details.find(d => d.detail.includes('còn lại'))?.rate ?? 0.15;
+        if (matched === 0) {
+          triggerNotification('error', 'Không nhận ra dòng hoa hồng nào. Vui lòng dùng file Excel mẫu tải từ hệ thống (giữ nguyên cột Mã).');
+          return;
+        }
 
-            vehiclesList.forEach(v => {
-              if (!newGrid[v.id]) newGrid[v.id] = {};
-              if (['grab', 'commercial_under_9', 'self_drive'].includes(v.id)) {
-                newGrid[v.id][companyId] = grabOrCommUnder9;
-              } else if (v.id === 'taxi') {
-                newGrid[v.id][companyId] = taxi;
-              } else {
-                newGrid[v.id][companyId] = others;
-              }
-            });
-            // EVs
-            ['personal_under_9_ev', 'personal_over_9_ev'].forEach(evId => {
-              if (!newGrid[evId]) newGrid[evId] = {};
-              newGrid[evId][companyId] = others;
-            });
-          }
-          else if (companyId === 'PJI') {
-            const under700 = details.find(d => d.detail.includes('DƯỚI'))?.rate ?? 0.15;
-            const over700 = details.find(d => d.detail.includes('TRÊN'))?.rate ?? 0.15;
-
-            const rules = [
-              { maxVal: 700000000, rate: under700 },
-              { maxVal: null, rate: over700 }
-            ];
-
-            vehiclesList.forEach(v => {
-              if (!newGrid[v.id]) newGrid[v.id] = {};
-              newGrid[v.id][companyId] = rules;
-            });
-            ['personal_under_9_ev', 'personal_over_9_ev'].forEach(evId => {
-              if (!newGrid[evId]) newGrid[evId] = {};
-              newGrid[evId][companyId] = rules;
-            });
-          }
-          else if (companyId === 'PJI_STAR') {
-            const under600 = details.find(d => d.detail.includes('DƯỚI'))?.rate ?? 0.15;
-            const range600to800 = details.find(d => d.detail.includes('600TR - 800TR'))?.rate ?? 0.15;
-            const over800 = details.find(d => d.detail.includes('TRÊN'))?.rate ?? 0.15;
-
-            const rules = [
-              { maxVal: 600000000, rate: under600 },
-              { maxVal: 800000000, rate: range600to800 },
-              { maxVal: null, rate: over800 }
-            ];
-
-            vehiclesList.forEach(v => {
-              if (!newGrid[v.id]) newGrid[v.id] = {};
-              newGrid[v.id][companyId] = rules;
-            });
-            ['personal_under_9_ev', 'personal_over_9_ev'].forEach(evId => {
-              if (!newGrid[evId]) newGrid[evId] = {};
-              newGrid[evId][companyId] = rules;
-            });
-          }
-          else if (companyId === 'PVI') {
-            const under500 = details.find(d => d.detail.includes('DƯỚI'))?.rate ?? 0.15;
-            const range500to700 = details.find(d => d.detail.includes('500-700TR'))?.rate ?? 0.15;
-            const range701to1B = details.find(d => d.detail.includes('701- 1 tỷ') || d.detail.includes('701'))?.rate ?? 0.15;
-            const over1B = details.find(d => d.detail.includes('TRÊN'))?.rate ?? 0.15;
-
-            const rules = [
-              { maxVal: 500000000, rate: under500 },
-              { maxVal: 700000000, rate: range500to700 },
-              { maxVal: 1000000000, rate: range701to1B },
-              { maxVal: null, rate: over1B }
-            ];
-
-            vehiclesList.forEach(v => {
-              if (!newGrid[v.id]) newGrid[v.id] = {};
-              newGrid[v.id][companyId] = rules;
-            });
-            ['personal_under_9_ev', 'personal_over_9_ev'].forEach(evId => {
-              if (!newGrid[evId]) newGrid[evId] = {};
-              newGrid[evId][companyId] = rules;
-            });
-          }
-          else if (companyId === 'MIC') {
-            const stdUnder700 = details.find(d => !d.detail.includes('ĐIỆN') && d.detail.includes('DƯỚI'))?.rate ?? 0.15;
-            const stdOver700 = details.find(d => !d.detail.includes('ĐIỆN') && d.detail.includes('TRÊN'))?.rate ?? 0.15;
-            const evUnder700 = details.find(d => d.detail.includes('ĐIỆN') && d.detail.includes('DƯỚI'))?.rate ?? 0.15;
-            const evOver700 = details.find(d => d.detail.includes('ĐIỆN') && d.detail.includes('TRÊN'))?.rate ?? 0.15;
-
-            const stdRules = [
-              { maxVal: 700000000, rate: stdUnder700 },
-              { maxVal: null, rate: stdOver700 }
-            ];
-            const evRules = [
-              { maxVal: 700000000, rate: evUnder700 },
-              { maxVal: null, rate: evOver700 }
-            ];
-
-            vehiclesList.forEach(v => {
-              if (!newGrid[v.id]) newGrid[v.id] = {};
-              newGrid[v.id][companyId] = stdRules;
-            });
-            ['personal_under_9_ev', 'personal_over_9_ev'].forEach(evId => {
-              if (!newGrid[evId]) newGrid[evId] = {};
-              newGrid[evId][companyId] = evRules;
-            });
-          }
-          else if (companyId === 'PTI') {
-            const under800 = details.find(d => d.detail.includes('DƯỚI'))?.rate ?? 0.15;
-            const over800 = details.find(d => d.detail.includes('TRÊN') || d.detail.includes('TỪ'))?.rate ?? 0.15;
-
-            const rules = [
-              { maxVal: 800000000, rate: under800 },
-              { maxVal: null, rate: over800 }
-            ];
-
-            vehiclesList.forEach(v => {
-              if (!newGrid[v.id]) newGrid[v.id] = {};
-              newGrid[v.id][companyId] = rules;
-            });
-            ['personal_under_9_ev', 'personal_over_9_ev'].forEach(evId => {
-              if (!newGrid[evId]) newGrid[evId] = {};
-              newGrid[evId][companyId] = rules;
-            });
-          }
-        });
-
-        setCommPreviewData(newGrid);
-        triggerNotification('success', 'Đã nạp file Excel hoa hồng. Vui lòng xem trước và nhấn áp dụng!');
+        setCommPreviewData(applyFormValues(customCommsGrid, values, vehiclesList.map(v => v.id)));
+        triggerNotification(
+          invalid > 0 ? 'error' : 'success',
+          invalid > 0
+            ? `Đã nạp ${matched} dòng, bỏ qua ${invalid} ô không hợp lệ. Hãy kiểm tra rồi nhấn áp dụng!`
+            : `Đã nạp ${matched} dòng hoa hồng. Vui lòng xem trước và nhấn áp dụng!`
+        );
       } catch (err) {
         console.error(err);
         triggerNotification('error', 'Lỗi khi đọc file Excel hoa hồng!');
@@ -1871,9 +1559,9 @@ export default function App() {
     }
   }, [selectedCommUser, activeTab, currentUser, token]);
 
-  const handleSaveCustomComms = () => {
+  const handleSaveCustomComms = (gridOverride?: Record<string, Record<string, any>>) => {
     const overrides: Array<{ carType: string, companyId: string, rate: number }> = [];
-    Object.entries(customCommsGrid).forEach(([carType, compMap]) => {
+    Object.entries(gridOverride || customCommsGrid).forEach(([carType, compMap]) => {
       Object.entries(compMap).forEach(([companyId, rate]) => {
         overrides.push({ carType, companyId, rate });
       });
@@ -1898,6 +1586,7 @@ export default function App() {
         fetch('/api/commissions', { headers: { Authorization: `Bearer ${token}` } })
           .then(res => res.json())
           .then(data => setCommissionsData(data));
+        setCurrentUser(prev => prev ? { ...prev, commissionReady: true } : prev);
       }
     })
     .catch(err => {
@@ -1905,33 +1594,8 @@ export default function App() {
     });
   };
 
-  const isEditable = useMemo(() => {
-    if (!currentUser || !selectedCommUser) return false;
-    
-    // 1. Sửa hoa hồng của BẢN THÂN: MASTER, ADMIN, CLIENT được sửa, USER không được sửa
-    if (selectedCommUser === currentUser.id) {
-      return currentUser.role !== 'user';
-    }
-    
-    // 2. MASTER xem được tất cả nhưng KHÔNG chỉnh sửa được tài khoản khác
-    if (currentUser.role === 'master') {
-      return false;
-    }
-    
-    // 3. ADMIN chỉnh sửa được CLIENT trong nhánh của mình
-    if (currentUser.role === 'admin') {
-      const target = usersList.find(u => u.id === selectedCommUser);
-      return target ? (target.role === 'client' && target.parentId === currentUser.id) : false;
-    }
-    
-    // 4. CLIENT chỉnh sửa được USER trong nhánh của mình
-    if (currentUser.role === 'client') {
-      const target = usersList.find(u => u.id === selectedCommUser);
-      return target ? (target.role === 'user' && target.parentId === currentUser.id) : false;
-    }
-    
-    return false;
-  }, [currentUser, selectedCommUser, usersList]);
+  // Hoa hồng là riêng tư: mỗi tài khoản (kể cả master) chỉ xem và sửa hoa hồng của chính mình.
+  const isEditable = !!currentUser && !!selectedCommUser && selectedCommUser === currentUser.id;
 
   // Core Quote Engine matching logic
   const quotes = useMemo(() => {
@@ -2184,8 +1848,12 @@ export default function App() {
     setIsMazda(/mazda/i.test(`${carModel} ${lookupText}`));
   }, [carModel, lookupText]);
 
+  const commissionBlocked = !!currentUser && currentUser.role !== 'master' && currentUser.commissionReady === false;
+
   // Display filter / sorting quotes
   const displayQuotes = useMemo(() => {
+    // Tài khoản mới phải tự nhập hoa hồng thì mới được xem giá
+    if (commissionBlocked) return [];
     let result = quotes.filter(q => selectedCompanies.includes(q.company.id) && q.isAvailable && q.rate > 0 && q.company.hasRates !== false
       && !findBlockedModel(q.company, [carModel, lookupText]));
 
@@ -3001,8 +2669,15 @@ export default function App() {
                   </div>
                 )}
                 
+                {commissionBlocked && (
+                  <div className="p-5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 space-y-2 mb-4">
+                    <p className="font-extrabold text-sm">Bạn chưa nhập hoa hồng nên chưa xem được giá.</p>
+                    <p className="text-xs font-semibold">Vui lòng vào mục Hoa hồng, nhập hoa hồng của bạn cho từng hãng rồi lưu lại. Hoa hồng của mỗi tài khoản là riêng tư, người khác không xem được.</p>
+                    <button onClick={() => setActiveTab('commissions')} className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold">Nhập hoa hồng ngay</button>
+                  </div>
+                )}
                 {viewMode === 'grid' ? (
-                  <div 
+                  <div
                     className={`grid gap-6 ${
                       isGenerating 
                         ? (displayQuotes.length <= 2 ? 'grid-cols-2' : 'grid-cols-3') 
@@ -3696,37 +3371,21 @@ export default function App() {
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
                 <div className="space-y-1">
                   <h3 className="font-extrabold text-slate-800 text-base">
-                    {selectedCommUser === currentUser.id ? 'Hoa hồng của tôi' : 'Biểu phí hoa hồng nhánh'}
+                    {currentUser.role === 'master' ? 'Hoa hồng mặc định hệ thống' : 'Hoa hồng của tôi'}
                   </h3>
                   <p className="text-xs text-slate-500 font-semibold">
-                    {isEditable 
-                      ? 'Xem và điều chỉnh hoa hồng của tài khoản được chọn.' 
-                      : 'Xem chi tiết tỷ lệ chiết khấu hoa hồng hiện tại (Chỉ xem).'}
+                    {currentUser.role === 'master'
+                      ? 'Áp dụng cho các tài khoản chưa tự nhập hoa hồng riêng.'
+                      : 'Hoa hồng này chỉ mình bạn thấy. Nhập tỷ lệ của bạn rồi lưu để xem được giá.'}
                   </p>
                 </div>
-
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl">
-                  <span>Chọn tài khoản:</span>
-                  <select 
-                    value={selectedCommUser}
-                    onChange={e => {
-                      setSelectedCommUser(e.target.value);
-                      setCommPreviewData(null);
-                    }}
-                    className="bg-transparent border-none outline-none font-bold text-blue-600"
-                  >
-                    {currentUser.role === 'master' && (
-                      <option value={currentUser.id}>Hệ thống mặc định (Chủ Sở Hữu)</option>
-                    )}
-                    {currentUser.role !== 'master' && (
-                      <option value={currentUser.id}>Bản thân tôi (Tôi)</option>
-                    )}
-                    {usersList.map(u => (
-                      <option key={u.id} value={u.id}>{u.name} (@{u.username} - {u.role.toUpperCase()})</option>
-                    ))}
-                  </select>
-                </div>
               </div>
+
+              {commissionBlocked && (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-800 text-sm font-bold">
+                  Bạn chưa nhập hoa hồng. Hãy nhập hoa hồng của bạn cho từng hãng bên dưới (hoặc tải file Excel mẫu, điền rồi tải lên) và bấm "Lưu thay đổi hoa hồng" để xem được giá.
+                </div>
+              )}
 
               {/* Upload Card for Commissions (shown only if editable) */}
               {isEditable && (
@@ -3734,8 +3393,8 @@ export default function App() {
                   <div className="space-y-3">
                     <h4 className="font-extrabold text-slate-800 text-sm">Cập nhật nhanh qua tệp tin</h4>
                     <p className="text-xs text-slate-500 font-semibold leading-relaxed">
-                      Tải lên file Excel, hình ảnh bảng biểu, hoặc file văn bản quy tắc hoa hồng.
-                      Hệ thống tự động phân tích và tạo bảng xem trước để áp dụng.
+                      Tải file Excel mẫu, điền hoa hồng (%) của bạn vào cột HOA HỒNG rồi tải lên lại.
+                      Hệ thống hiển thị bảng xem trước để bạn kiểm tra trước khi áp dụng.
                     </p>
                     <div className="flex flex-wrap gap-2 pt-1">
                       <button 
@@ -3758,11 +3417,11 @@ export default function App() {
                         if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
                           handleCommExcelUpload(file);
                         } else {
-                          handleCommDocUpload(file);
+                          triggerNotification('error', 'Chỉ hỗ trợ file Excel (.xlsx, .xls) theo mẫu hệ thống.');
                         }
                         if (commFileInputRef.current) commFileInputRef.current.value = '';
                       }}
-                      accept=".xlsx,.xls,.png,.jpg,.jpeg,.txt"
+                      accept=".xlsx,.xls"
                       className="hidden"
                     />
                     <div 
@@ -3777,8 +3436,8 @@ export default function App() {
                       ) : (
                         <>
                           <Upload className="text-slate-400" size={24} />
-                          <span className="text-[11px] font-bold text-slate-600">Kéo thả hoặc nhấp để tải Excel, Ảnh, Txt hoa hồng</span>
-                          <span className="text-[9px] text-slate-400 font-semibold">Hỗ trợ .xlsx, .xls, .png, .jpg, .jpeg, .txt</span>
+                          <span className="text-[11px] font-bold text-slate-600">Nhấp để tải lên file Excel hoa hồng</span>
+                          <span className="text-[9px] text-slate-400 font-semibold">Hỗ trợ .xlsx, .xls (đúng mẫu hệ thống)</span>
                         </>
                       )}
                     </div>
@@ -3786,168 +3445,106 @@ export default function App() {
                 </div>
               )}
 
-              {/* Comm Preview Grid or main Grid */}
-              {commPreviewData ? (
-                <div className="space-y-4 border-2 border-amber-300 bg-amber-50/10 p-5 rounded-2xl animate-in zoom-in-95 duration-200">
-                  <div className="flex items-center justify-between border-b border-amber-200 pb-3">
-                    <div>
-                      <h4 className="font-extrabold text-amber-800 text-sm">XEM TRƯỚC BIỂU PHÍ HOA HỒNG</h4>
-                      <p className="text-[10px] text-amber-600 font-bold">Hãy kiểm tra các ô có sự thay đổi (màu vàng). Nhấn "Áp dụng thay thế" để lưu chính thức.</p>
-                    </div>
-                    <div className="flex gap-2">
-                      <button 
-                        onClick={() => {
-                          const overrides: Array<{ carType: string, companyId: string, rate: number }> = [];
-                          Object.entries(commPreviewData).forEach(([carType, compMap]) => {
-                            Object.entries(compMap).forEach(([companyId, rate]) => {
-                              overrides.push({ carType, companyId, rate });
-                            });
-                          });
-
-                          fetch(`/api/commissions/user/${selectedCommUser}`, {
-                            method: 'PUT',
-                            headers: {
-                              'Content-Type': 'application/json',
-                              Authorization: `Bearer ${token}`
-                            },
-                            body: JSON.stringify({ overrides })
-                          })
-                          .then(async res => {
-                            if (!res.ok) {
-                              const data = await res.json();
-                              throw new Error(data.message || 'Lưu thất bại');
-                            }
-                            triggerNotification('success', 'Đã áp dụng hoa hồng xem trước thành công!');
-                            setCustomCommsGrid(commPreviewData);
-                            setCommPreviewData(null);
-                            
-                            if (selectedCommUser === currentUser?.id) {
-                              fetch('/api/commissions', { headers: { Authorization: `Bearer ${token}` } })
-                                .then(res => res.json())
-                                .then(data => setCommissionsData(data));
-                            }
-                          })
-                          .catch(err => {
-                            triggerNotification('error', err.message);
-                          });
-                        }}
-                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm"
-                      >
-                        Áp dụng thay thế
-                      </button>
-                      <button 
-                        onClick={() => setCommPreviewData(null)}
-                        className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold transition-all"
-                      >
-                        Hủy
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="overflow-x-auto rounded-xl border border-amber-200">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="bg-amber-100/50 border-b border-amber-200 text-amber-800 text-[10px] font-bold uppercase tracking-wider">
-                          <th className="p-4 min-w-[240px]">Loại xe / Nghiệp vụ</th>
-                          {companies.map(c => (
-                            <th key={c.id} className="p-4 text-center">{c.name}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-amber-100 text-xs font-semibold text-slate-700 bg-white">
-                        {vehiclesList.map(opt => (
-                          <tr key={opt.id} className="hover:bg-amber-50/30 transition-colors">
-                            <td className="p-4 font-bold text-slate-800">{opt.name}</td>
-                            {companies.map(c => {
-                              const oldVal = (customCommsGrid[opt.id] && customCommsGrid[opt.id][c.id] !== undefined)
-                                ? customCommsGrid[opt.id][c.id]
-                                : 0.15;
-                              const newVal = (commPreviewData[opt.id] && commPreviewData[opt.id][c.id] !== undefined)
-                                ? commPreviewData[opt.id][c.id]
-                                : 0.15;
-                              
-                              const hasChanged = !isSameCommission(oldVal, newVal);
-
-                              return (
-                                <td key={c.id} className={`p-2 text-center ${hasChanged ? 'bg-amber-100/40' : ''}`}>
-                                  {hasChanged ? (
+              {/* Biểu mẫu hoa hồng (đã gộp hãng trùng) */}
+              {(() => {
+                const ids = vehiclesList.map(v => v.id);
+                const oldValues = readFormValues(customCommsGrid, ids);
+                const newValues = commPreviewData ? readFormValues(commPreviewData, ids) : null;
+                const shown = newValues || oldValues;
+                const groupFirst = (i: number) => i === 0 || COMMISSION_FORM_ROWS[i - 1].companyName !== COMMISSION_FORM_ROWS[i].companyName;
+                const groupSize = (i: number) => COMMISSION_FORM_ROWS.filter(r => r.companyName === COMMISSION_FORM_ROWS[i].companyName).length;
+                let stt = 0;
+                const preview = !!commPreviewData;
+                return (
+                  <div className={preview ? 'space-y-4 border-2 border-amber-300 bg-amber-50/10 p-5 rounded-2xl' : 'space-y-4'}>
+                    {preview && (
+                      <div className="flex items-center justify-between border-b border-amber-200 pb-3">
+                        <div>
+                          <h4 className="font-extrabold text-amber-800 text-sm">XEM TRƯỚC HOA HỒNG TỪ FILE</h4>
+                          <p className="text-[10px] text-amber-600 font-bold">Các dòng thay đổi được tô vàng. Nhấn "Áp dụng" để lưu chính thức.</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => {
+                              setCustomCommsGrid(commPreviewData!);
+                              setCommPreviewData(null);
+                              setTimeout(() => handleSaveCustomComms(commPreviewData!), 0);
+                            }}
+                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm"
+                          >
+                            Áp dụng
+                          </button>
+                          <button
+                            onClick={() => setCommPreviewData(null)}
+                            className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold transition-all"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-bold uppercase tracking-wider">
+                            <th className="p-3 w-12 text-center">STT</th>
+                            <th className="p-3 min-w-[160px]">Hãng bảo hiểm</th>
+                            <th className="p-3 min-w-[260px]">Chi tiết</th>
+                            <th className="p-3 w-36 text-center">Hoa hồng (%)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="text-xs font-semibold text-slate-700">
+                          {COMMISSION_FORM_ROWS.map((row, i) => {
+                            const first = groupFirst(i);
+                            if (first) stt += 1;
+                            const val = shown[row.key] ?? 0;
+                            const changed = preview && Math.abs((oldValues[row.key] ?? 0) - val) > 1e-9;
+                            return (
+                              <tr key={row.key} className={`${first ? 'border-t-2 border-slate-200' : 'border-t border-slate-100'} ${changed ? 'bg-amber-100/50' : ''}`}>
+                                {first && <td rowSpan={groupSize(i)} className="p-3 text-center font-bold text-slate-500 align-middle">{stt}</td>}
+                                {first && <td rowSpan={groupSize(i)} className="p-3 font-extrabold text-slate-800 align-middle">{row.companyName}</td>}
+                                <td className="p-3">{row.detail}</td>
+                                <td className="p-2 text-center">
+                                  {isEditable && !preview ? (
+                                    <div className="inline-flex items-center gap-1 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        min="0"
+                                        max="100"
+                                        value={Math.round(val * 10000) / 100}
+                                        onChange={(e) => {
+                                          const r = parseFloat(e.target.value) / 100;
+                                          const next = isNaN(r) ? 0 : Math.min(1, Math.max(0, r));
+                                          setCustomCommsGrid(prev => applyFormValues(prev, { ...readFormValues(prev, ids), [row.key]: next }, ids));
+                                        }}
+                                        className="w-14 bg-transparent border-none text-center outline-none text-xs font-bold text-slate-800"
+                                      />
+                                      <span className="text-[10px] font-black text-slate-400">%</span>
+                                    </div>
+                                  ) : changed ? (
                                     <div className="flex flex-col items-center">
-                                      <span className="text-[10px] text-slate-400 line-through">{formatCommissionValue(oldVal)}</span>
-                                      <span className="text-emerald-600 font-extrabold">{formatCommissionValue(newVal)}</span>
+                                      <span className="text-[10px] text-slate-400 line-through">{Math.round((oldValues[row.key] ?? 0) * 10000) / 100}%</span>
+                                      <span className="text-emerald-600 font-extrabold">{Math.round(val * 10000) / 100}%</span>
                                     </div>
                                   ) : (
-                                    <span className="text-slate-500 font-bold">{formatCommissionValue(oldVal)}</span>
+                                    <span className="text-slate-800 font-bold">{Math.round(val * 10000) / 100}%</span>
                                   )}
                                 </td>
-                              );
-                            })}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : (
-                <div className="overflow-x-auto rounded-2xl border border-slate-200">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-bold uppercase tracking-wider">
-                        <th className="p-4 min-w-[240px]">Loại xe / Nghiệp vụ</th>
-                        {companies.map(c => (
-                          <th key={c.id} className="p-4 text-center">{c.name}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs font-semibold text-slate-700">
-                      {vehiclesList.map(opt => (
-                        <tr key={opt.id} className="hover:bg-slate-50/50 transition-colors">
-                          <td className="p-4 font-bold text-slate-800">{opt.name}</td>
-                          {companies.map(c => {
-                            const val = (customCommsGrid[opt.id] && customCommsGrid[opt.id][c.id] !== undefined)
-                              ? customCommsGrid[opt.id][c.id]
-                              : 0.15;
-
-                            return (
-                              <td key={c.id} className="p-2 text-center">
-                                {isEditable ? (
-                                  <div className="inline-flex items-center gap-1 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 max-w-[80px]">
-                                    <input 
-                                      type="number"
-                                      step="0.5"
-                                      min="0"
-                                      max="100"
-                                      value={getEditRateValue(val)}
-                                      onChange={(e) => {
-                                        const inputRate = parseFloat(e.target.value) / 100;
-                                        setCustomCommsGrid(prev => ({
-                                          ...prev,
-                                          [opt.id]: {
-                                            ...(prev[opt.id] || {}),
-                                            [c.id]: isNaN(inputRate) ? 0 : inputRate
-                                          }
-                                        }));
-                                      }}
-                                      className="w-10 bg-transparent border-none text-center outline-none text-xs font-bold text-slate-800"
-                                    />
-                                    <span className="text-[10px] font-black text-slate-400">%</span>
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-800 font-bold">{formatCommissionValue(val)}</span>
-                                )}
-                              </td>
+                              </tr>
                             );
                           })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {isEditable && !commPreviewData && (
                 <div className="flex justify-end pt-4">
                   <button
-                    onClick={handleSaveCustomComms}
+                    onClick={() => handleSaveCustomComms()}
                     className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-sm shadow-md transition-all"
                   >
                     Lưu thay đổi hoa hồng

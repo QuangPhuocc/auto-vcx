@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import initSqlJs from 'sql.js';
+import { applyFormValues, DEFAULT_FORM_VALUES, COMMISSION_FORM_COMPANY_IDS } from './commissionForm';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,6 +20,8 @@ export interface User {
   phone?: string; // User phone number
   parentId: string | null;
   createdAt: string;
+  // false: tài khoản mới chưa tự nhập hoa hồng -> chưa được xem giá
+  commissionReady?: boolean;
 }
 
 export interface CompanyNote {
@@ -319,7 +322,12 @@ export const getSqliteDb = (): SqlJsDatabase => {
         name TEXT,
         phone TEXT,
         parentId TEXT,
-        createdAt TEXT
+        createdAt TEXT,
+        commissionReady INTEGER DEFAULT 1
+      );
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT
       );
       CREATE TABLE IF NOT EXISTS companies (
         id TEXT PRIMARY KEY,
@@ -383,6 +391,12 @@ export const getSqliteDb = (): SqlJsDatabase => {
       if (!companyColumns.includes(column)) {
         sqliteDb.exec(`ALTER TABLE companies ADD COLUMN ${column} TEXT`);
       }
+    }
+
+    // Cột commissionReady: tài khoản đã có từ trước mặc định được xem giá (DEFAULT 1)
+    const userColumns = (sqliteDb.prepare('PRAGMA table_info(users)').all() as any[]).map(c => c.name);
+    if (!userColumns.includes('commissionReady')) {
+      sqliteDb.exec('ALTER TABLE users ADD COLUMN commissionReady INTEGER DEFAULT 1');
     }
 
     // Check if migration is needed (table users has 0 rows and db.json exists)
@@ -575,7 +589,8 @@ export const readDb = (): DbSchema => {
         name: u.name,
         phone: u.phone || undefined,
         parentId: u.parentId || null,
-        createdAt: u.createdAt
+        createdAt: u.createdAt,
+        commissionReady: u.commissionReady !== 0
       })),
       companies: companies.map(c => ({
         id: c.id,
@@ -651,11 +666,11 @@ export const writeDb = (dbSchema: DbSchema) => {
     // 1. Users
     db.prepare('DELETE FROM users').run();
     const insertUser = db.prepare(`
-      INSERT INTO users (id, username, passwordHash, role, name, phone, parentId, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (id, username, passwordHash, role, name, phone, parentId, createdAt, commissionReady)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const u of dbSchema.users) {
-      insertUser.run(u.id, u.username, u.passwordHash, u.role, u.name, u.phone || '', u.parentId, u.createdAt);
+      insertUser.run(u.id, u.username, u.passwordHash, u.role, u.name, u.phone || '', u.parentId, u.createdAt, u.commissionReady === false ? 0 : 1);
     }
     
     // 2. Companies
@@ -728,6 +743,38 @@ export const writeDb = (dbSchema: DbSchema) => {
       insertBankRef.run(b.id, b.companyId, b.bankName, b.rate);
     }
   })();
+};
+
+// ==========================================
+// HOA HỒNG MẶC ĐỊNH 2026 (nạp một lần khi khởi động)
+// ==========================================
+export const applyCommissionDefaultsOnce = () => {
+  const MARK = 'commissionDefaults2026';
+  const db = getSqliteDb();
+  const done = db.prepare('SELECT value FROM meta WHERE key = ?').get(MARK) as any;
+  if (done) return false;
+
+  const data = readDb();
+  const vehicleIds = data.vehicles.map(v => v.id);
+  const grid = applyFormValues({}, DEFAULT_FORM_VALUES, vehicleIds);
+
+  // Ghi vào bảng mặc định hệ thống; giữ nguyên các hãng không có trong biểu mẫu (vd PJI_STAR)
+  for (const [carType, byCompany] of Object.entries(grid)) {
+    for (const [companyId, cell] of Object.entries(byCompany)) {
+      const rules = Array.isArray(cell) ? cell : [{ maxVal: null, rate: cell as number }];
+      const idx = data.commissions.findIndex(c => c.carType === carType && c.companyId === companyId);
+      if (idx !== -1) data.commissions[idx].rules = rules;
+      else data.commissions.push({ id: Math.random().toString(36).substring(2, 9), carType, companyId, rules });
+    }
+  }
+  // Tài khoản đã có dùng mặc định mới: bỏ các mức riêng cũ của các hãng trong biểu mẫu
+  const formCompanies = new Set(COMMISSION_FORM_COMPANY_IDS);
+  data.userCommissions = data.userCommissions.filter(uc => !formCompanies.has(uc.companyId));
+  writeDb(data);
+
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(MARK, new Date().toISOString());
+  console.log('--- ĐÃ NẠP HOA HỒNG MẶC ĐỊNH 2026 ---');
+  return true;
 };
 
 export const logAction = (
